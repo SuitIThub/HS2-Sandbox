@@ -436,6 +436,7 @@ namespace HS2SandboxPlugin
             ApplyPoseBrowserConfigToUi();
             SyncWindowTitleForLayoutTier();
             _poseBrowserUpdateCheckCoroutine = StartCoroutine(_poseBrowserUpdateCheck.RunCheck());
+            PoseBrowserExternalApi.ActiveInstance = this;
         }
 
         private void Update()
@@ -459,6 +460,9 @@ namespace HS2SandboxPlugin
 
         private void OnDestroy()
         {
+            if (PoseBrowserExternalApi.ActiveInstance == this)
+                PoseBrowserExternalApi.ActiveInstance = null;
+
             if (_poseBrowserUpdateCheckCoroutine != null)
             {
                 StopCoroutine(_poseBrowserUpdateCheckCoroutine);
@@ -4399,6 +4403,13 @@ namespace HS2SandboxPlugin
                         _renamePoseText = librarySelected[0].DisplayName;
                         _renamePoseAlsoFile = true;
                         _showRenamePosePopup = true;
+                    });
+
+                    poseBar.AddButton("Copy path", barBtnH, barBtnMinW, () =>
+                    {
+                        string rel = librarySelected[0].RelativePath(_dataService.PoseRootPath);
+                        GUIUtility.systemCopyBuffer = rel;
+                        SandboxServices.Log.LogMessage($"PoseBrowser: copied pose path to clipboard: {rel}");
                     });
                 }
 

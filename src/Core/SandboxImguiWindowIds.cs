@@ -20,6 +20,9 @@ namespace HS2SandboxPlugin
             public const int Category = 2006;
             public const int DictEditor = 2007;
             public const int PersistentVars = 2008;
+            /// <summary>Base of a reserved band [2100, 2100+DisplayBandSize) for transient variable-display windows.</summary>
+            public const int DisplayBase = 2100;
+            public const int DisplayBandSize = 64;
         }
 
         internal static class Notebook

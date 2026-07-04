@@ -20,13 +20,21 @@ namespace HS2SandboxPlugin
 
         private string _name = "";
         private bool _isFile = true;
-        private bool _reload = true;
+        // Default off: a full ChaControl reload destroys/rebuilds the character's bones, and over many
+        // outfit changes this leaves Studio's OCIChar FK/IK bone-group controllers pointing at destroyed
+        // objects — later pose applies then NRE inside IllusionFixes' FK restore. Reload is opt-in.
+        private bool _reload;
 
         public override void DrawInlineConfig(InlineDrawContext ctx)
         {
             GUILayout.BeginHorizontal();
             GUILayout.Label("Name", GUILayout.Width(40));
             _name = GUILayout.TextField(_name ?? "", GUILayout.MinWidth(80), GUILayout.ExpandWidth(true));
+            GUILayout.EndHorizontal();
+
+            GUILayout.BeginHorizontal();
+            _isFile = GUILayout.Toggle(_isFile, new GUIContent(" File", "Name refers to a FashionLine file (on) vs an outfit stored in the character card (off)"), GUILayout.Width(70));
+            _reload = GUILayout.Toggle(_reload, new GUIContent(" Reload", "Full ChaControl reload after applying. Off avoids the heavy reload that can corrupt Studio FK/IK over many outfit changes."), GUILayout.Width(80));
             GUILayout.EndHorizontal();
         }
 
@@ -97,7 +105,7 @@ namespace HS2SandboxPlugin
         {
             _name = "";
             _isFile = true;
-            _reload = true;
+            _reload = false;
             if (string.IsNullOrEmpty(payload)) return;
             string[] parts = payload.Split(PayloadSeparator);
             if (parts.Length >= 1) _name = parts[0];

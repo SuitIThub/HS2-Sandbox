@@ -12,14 +12,14 @@ namespace HS2SandboxPlugin
     {
         private const char Sep = '\u0001';
 
-        // 0 = by index, 1 = by value
-        private static readonly string[] ModeLabels = { "By Index", "By Value" };
+        // 0 = by index, 1 = by value, 2 = clear (remove all elements)
+        private static readonly string[] ModeLabels = { "By Index", "By Value", "Clear" };
 
         public override string TypeId => "list_remove";
         public override string GetDisplayLabel() => "List Remove";
 
         private string _listName = "";
-        private int _mode; // 0=index, 1=value
+        private int _mode; // 0=index, 1=value, 2=clear
         private string _operand = "0"; // index literal/var -or- value string
 
         public override void DrawInlineConfig(InlineDrawContext ctx)
@@ -33,8 +33,11 @@ namespace HS2SandboxPlugin
             GUILayout.Label("Mode", GUILayout.Width(32));
             if (GUILayout.Button(ModeLabels[_mode], GUILayout.Width(70)))
                 _mode = (_mode + 1) % ModeLabels.Length;
-            GUILayout.Label(_mode == 0 ? "Index" : "Value", GUILayout.Width(36));
-            _operand = GUILayout.TextField(_operand ?? "", GUILayout.MinWidth(50), GUILayout.ExpandWidth(true));
+            if (_mode != 2)
+            {
+                GUILayout.Label(_mode == 0 ? "Index" : "Value", GUILayout.Width(36));
+                _operand = GUILayout.TextField(_operand ?? "", GUILayout.MinWidth(50), GUILayout.ExpandWidth(true));
+            }
             GUILayout.EndHorizontal();
         }
 
@@ -51,7 +54,11 @@ namespace HS2SandboxPlugin
 
             List<string> list = ctx.Variables.GetList(listName);
 
-            if (_mode == 0) // by index
+            if (_mode == 2) // clear
+            {
+                list.Clear();
+            }
+            else if (_mode == 0) // by index
             {
                 if (!ctx.Variables.TryResolveIntOperand(_operand ?? "0", out int idx))
                 {
@@ -81,7 +88,11 @@ namespace HS2SandboxPlugin
 
             List<string> list = store.GetList(listName);
 
-            if (_mode == 0)
+            if (_mode == 2)
+            {
+                list.Clear();
+            }
+            else if (_mode == 0)
             {
                 int idx = store.ResolveIntOperand(_operand ?? "0");
                 if (idx >= 0 && idx < list.Count)

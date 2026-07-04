@@ -101,15 +101,9 @@ namespace HS2SandboxPlugin
 
         public override void Execute(TimelineContext ctx, Action onComplete)
         {
-            if (!AccessoryStateCache.IsFetched)
-            {
-                SandboxServices.Log.LogWarning("Accessory state cache not ready. Open the timeline window first so the UI is loaded.");
-                onComplete();
-                return;
-            }
             bool ok = AccessoryStateCache.PressState(_slotKey, _stateIndex);
             if (!ok)
-                SandboxServices.Log.LogWarning($"Accessory state: could not press slot '{_slotKey}' state {_stateIndex}.");
+                SandboxServices.Log.LogWarning($"Accessory state: could not set slot '{_slotKey}' state {_stateIndex} (any character selected?).");
             onComplete();
         }
 

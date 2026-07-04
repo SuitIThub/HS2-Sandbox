@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using BepInEx;
@@ -25,7 +26,10 @@ namespace HS2SandboxPlugin
         private bool _pendingCloseSubTimeline;
         // Running stack: each level pushed during RunCommandList (cmds=list, idx=current index in that list).
         // Uses a class so the index can be mutated in-place without popping/repushing.
-        private sealed class RunFrame { public List<TimelineCommand> Cmds = null!; public int Idx; }
+        // IfSearchStack mirrors the open If-blocks on the execution path through this list (one entry per
+        // currently-open If..End If, innermost last). Each entry is true while that chain is still looking for a
+        // branch to take, false once a branch was taken (so later same-level markers act as terminators).
+        private sealed class RunFrame { public List<TimelineCommand> Cmds = null!; public int Idx; public readonly List<bool> IfSearchStack = new(); }
         private readonly List<RunFrame> _runningStack = new();
         private Vector2 _scrollPosition;
         private bool _isRunning;
@@ -35,7 +39,13 @@ namespace HS2SandboxPlugin
         private bool _showMousePositions;
         private bool _showVariablesWindow;
         private bool _autoscrollDuringRun = true;
+        // Debug mode: when on, the run auto-pauses after every executed command. Can be toggled live during a run.
+        private bool _debugMode;
         private Rect _variablesWindowRect;
+        private Vector2 _variablesWinResizeDelta;
+        private bool _variablesWinResizing;
+        // Whether the merged-in global variables are shown (at the bottom of the Variables window). Hidden by default.
+        private bool _showGlobalsInVarWindow;
         private const int VariablesWindowID = SandboxImguiWindowIds.Timeline.Variables;
         /// <summary>Persistent variables when timeline is not running. Seeded into run when timeline starts.</summary>
         private readonly TimelineVariableStore _designTimeVariables = new TimelineVariableStore();
@@ -64,6 +74,8 @@ namespace HS2SandboxPlugin
         private readonly TimelineVariableStore _persistentVariables = new TimelineVariableStore();
         private bool _showPersistentVarsWindow;
         private Rect _persistentVarsWindowRect;
+        private Vector2 _persistentVarsWinResizeDelta;
+        private bool _persistentVarsWinResizing;
         private Vector2 _persistentVarsScrollPosition;
         private const int PersistentVarsWindowID = SandboxImguiWindowIds.Timeline.PersistentVars;
         private int _newPVarType; // 0=string, 1=int, 2=bool, 3=list, 4=dict
@@ -82,11 +94,34 @@ namespace HS2SandboxPlugin
         private float _pauseStartTime; // realtimeSinceStartup when current pause started (0 if not paused)
         private float _lastRunElapsedSeconds = -1f; // last run duration to show after stop (-1 = none)
         private int _startFromIndex; // when starting, begin at this command index
-        private static readonly string[] CategoryNames = { "CopyScript Controls", "CopyScript Checks", "CopyScript Config", "Input", "VNGE", "Studio", "Screenshot", "Simple Variables", "Advanced Variables", "Nav", "Misc", "Video", "FashionLine" };
+        private static readonly string[] CategoryNames = { "CopyScript Controls", "CopyScript Checks", "CopyScript Config", "Input", "VNGE", "Studio", "Screenshot", "Simple Variables", "Advanced Variables", "Nav", "Misc", "Video", "FashionLine", "Pose", "Subtimeline" };
         private int _selectedCategory;
         private bool _categoryWindowVisible;
         private Rect _categoryWindowRect;
         private const int CategoryWindowID = SandboxImguiWindowIds.Timeline.Category;
+
+        /// <summary>One floating window opened by a Display command, showing a variable's live value. Cleared when the run ends.</summary>
+        private sealed class DisplayWindowState
+        {
+            public int WindowId;
+            public string VariableName = "";
+            public Rect Rect;
+            public bool Resizing;
+            public Vector2 PendingResizeDelta;
+            public bool PendingClose;
+            public bool Pinned; // when true, Rect is persisted per variable name across runs/sessions
+        }
+
+        private readonly List<DisplayWindowState> _displayWindows = new();
+        private const float DisplayWindowMinWidth = 160f;
+        private const float DisplayWindowMinHeight = 110f;
+
+        // Pinned display-window rects, keyed by variable name. Persisted to disk so pinned windows reopen
+        // at the same place/size across timeline runs and sessions.
+        private readonly Dictionary<string, Rect> _pinnedDisplayRects = new(StringComparer.Ordinal);
+        private string _pinnedDisplayPath = "";
+        private bool _pinnedDisplayDirty;
+        private float _pinnedDisplayDirtyTime;
 
         /// <summary>Unique color per command type; same category = similar hue.</summary>
         private static readonly Dictionary<string, Color> CommandColors = new()
@@ -124,6 +159,7 @@ namespace HS2SandboxPlugin
             ["pose_library"] = new Color(0.35f, 0.8f, 0.75f),
             ["clothing_state"] = new Color(0.4f, 0.75f, 0.7f),
             ["accessory_state"] = new Color(0.45f, 0.78f, 0.72f),
+            ["gdc_wardrobe_state"] = new Color(0.5f, 0.8f, 0.74f),
             ["screenshot"] = new Color(0.42f, 0.7f, 0.72f),
             ["screenshot_alpha"] = new Color(0.4f, 0.68f, 0.74f),
             ["screenshot_resolution"] = new Color(0.4f, 0.68f, 0.74f),
@@ -148,6 +184,7 @@ namespace HS2SandboxPlugin
             ["calc"] = new Color(0.55f, 0.62f, 0.9f),
             ["if"] = new Color(0.52f, 0.58f, 0.88f),
             ["list"] = new Color(0.48f, 0.6f, 0.86f),
+            ["range"] = new Color(0.44f, 0.62f, 0.8f),
             ["dict_set"] = new Color(0.42f, 0.55f, 0.78f),
             ["dict_get"] = new Color(0.38f, 0.52f, 0.75f),
             ["list_apply_dict"] = new Color(0.44f, 0.57f, 0.80f),
@@ -160,11 +197,19 @@ namespace HS2SandboxPlugin
             ["pause"] = new Color(0.9f, 0.58f, 0.32f),
             ["sound"] = new Color(0.86f, 0.52f, 0.4f),
             ["label"] = Color.black,
+            ["display"] = new Color(0.55f, 0.45f, 0.7f),
             ["sub_timeline"] = new Color(0.25f, 0.38f, 0.65f),
             ["sub_timeline_param"] = new Color(0.22f, 0.42f, 0.68f),
+            ["sub_if"] = new Color(0.40f, 0.52f, 0.80f),
+            ["sub_elseif"] = new Color(0.42f, 0.55f, 0.82f),
+            ["sub_else"] = new Color(0.45f, 0.50f, 0.72f),
+            ["sub_endif"] = new Color(0.35f, 0.42f, 0.60f),
             ["return"] = new Color(0.75f, 0.35f, 0.25f),
             // Video (cinematic red/burgundy)
             ["video_record"] = new Color(0.8f, 0.2f, 0.3f),
+            // Pose (warm teal — distinct from Studio's pose_library)
+            ["pose_apply"] = new Color(0.2f, 0.7f, 0.65f),
+            ["pose_apply_group"] = new Color(0.22f, 0.62f, 0.6f),
         };
 
         private static Color GetCommandColor(string typeId)
@@ -173,7 +218,7 @@ namespace HS2SandboxPlugin
         }
 
         /// <summary>Representative typeId per category for category color (same order as CategoryNames).</summary>
-        private static readonly string[] CategoryRepresentativeTypeIds = { "start_tracking", "wait_screenshot", "set_source_path", "simulate_key", "vnge_scene_next", "pose_library", "screenshot", "set", "set_list", "checkpoint", "pause", "video_record", "outfit_rotate" };
+        private static readonly string[] CategoryRepresentativeTypeIds = { "start_tracking", "wait_screenshot", "set_source_path", "simulate_key", "vnge_scene_next", "pose_library", "screenshot", "set", "set_list", "checkpoint", "pause", "video_record", "outfit_rotate", "pose_apply", "sub_timeline" };
 
         private static Color GetCategoryColor(int categoryIndex)
         {
@@ -237,17 +282,19 @@ namespace HS2SandboxPlugin
             base.Start();
             windowID = SandboxImguiWindowIds.Timeline.Main;
             windowTitle = "Action Timeline";
-            windowRect = new Rect(400, 50, 806, 420);
+            windowRect = new Rect(400, 50, 876, 420);
             _persistPath = Path.Combine(Paths.ConfigPath, "com.hs2.sandbox", "timeline.json");
             _persistVarsPath = Path.Combine(Paths.ConfigPath, "com.hs2.sandbox", "persistent_vars.json");
+            _pinnedDisplayPath = Path.Combine(Paths.ConfigPath, "com.hs2.sandbox", "display_pins.txt");
             _apiClient = new CopyScriptApiClient();
             _activeCommands ??= _commands;
             LoadTimeline();
             LoadPersistentVars();
+            LoadPinnedDisplayRects();
         }
 
-        private const float WindowMinWidth = 606f;
-        private const float WindowMaxWidth = 806f;
+        private const float WindowMinWidth = 676f;
+        private const float WindowMaxWidth = 876f;
         private const float WindowMinHeight = 280f;
         private const float WindowMaxHeight = 1300f;
 
@@ -391,8 +438,10 @@ namespace HS2SandboxPlugin
 
                 if (_showVariablesWindow)
                 {
+                    // Fixed (user-controlled) size: content fills it via ExpandWidth instead of growing the window.
                     _variablesWindowRect = GUILayout.Window(VariablesWindowID, _variablesWindowRect, DrawVariablesWindowContent, "Variables",
-                        GUILayout.MinWidth(280f), GUILayout.MinHeight(180f), GUILayout.MaxHeight(750f));
+                        GUILayout.Width(_variablesWindowRect.width), GUILayout.Height(_variablesWindowRect.height));
+                    ApplyWindowResize(ref _variablesWindowRect, ref _variablesWinResizeDelta, margin);
                     _variablesWindowRect.x = Mathf.Clamp(_variablesWindowRect.x, margin, Mathf.Max(margin, Screen.width - _variablesWindowRect.width - margin));
                     _variablesWindowRect.y = Mathf.Clamp(_variablesWindowRect.y, margin, Mathf.Max(margin, Screen.height - _variablesWindowRect.height - margin));
                 }
@@ -416,7 +465,8 @@ namespace HS2SandboxPlugin
                 if (_showPersistentVarsWindow)
                 {
                     _persistentVarsWindowRect = GUILayout.Window(PersistentVarsWindowID, _persistentVarsWindowRect, DrawPersistentVarsWindowContent, "Global Variables",
-                        GUILayout.MinWidth(280f), GUILayout.MinHeight(180f), GUILayout.MaxHeight(750f));
+                        GUILayout.Width(_persistentVarsWindowRect.width), GUILayout.Height(_persistentVarsWindowRect.height));
+                    ApplyWindowResize(ref _persistentVarsWindowRect, ref _persistentVarsWinResizeDelta, margin);
                     _persistentVarsWindowRect.x = Mathf.Clamp(_persistentVarsWindowRect.x, margin, Mathf.Max(margin, Screen.width - _persistentVarsWindowRect.width - margin));
                     _persistentVarsWindowRect.y = Mathf.Clamp(_persistentVarsWindowRect.y, margin, Mathf.Max(margin, Screen.height - _persistentVarsWindowRect.height - margin));
                 }
@@ -429,6 +479,8 @@ namespace HS2SandboxPlugin
                     _categoryWindowRect.x = windowRect.xMin + 10f;
                     _categoryWindowRect.y = windowRect.yMin + 40f;
                 }
+
+                DrawDisplayWindows(margin);
             }
         }
 
@@ -448,6 +500,241 @@ namespace HS2SandboxPlugin
             }
             GUILayout.EndVertical();
             GUI.DragWindow(new Rect(0, 0, _categoryWindowRect.width, 20));
+        }
+
+        // ── Display windows (variable value popups opened by Display commands) ──
+
+        /// <summary>Opens a value window for the given variable, unless one already exists for it (dedup by name).</summary>
+        private void OpenDisplayWindow(string variableName)
+        {
+            string name = (variableName ?? "").Trim();
+            if (string.IsNullOrEmpty(name)) return;
+            foreach (var w in _displayWindows)
+                if (string.Equals(w.VariableName, name, StringComparison.Ordinal))
+                    return; // already open
+
+            // Pinned windows reopen at their saved position/size; others cascade from a default spot.
+            bool pinned = _pinnedDisplayRects.TryGetValue(name, out Rect savedRect);
+            Rect rect;
+            if (pinned)
+            {
+                rect = savedRect;
+            }
+            else
+            {
+                int count = _displayWindows.Count;
+                float x = Mathf.Clamp(120f + (count % 6) * 40f, 20f, Mathf.Max(20f, Screen.width - 300f));
+                float y = Mathf.Clamp(120f + (count % 6) * 40f, 20f, Mathf.Max(20f, Screen.height - 220f));
+                rect = new Rect(x, y, 260f, 150f);
+            }
+            _displayWindows.Add(new DisplayWindowState
+            {
+                WindowId = AllocDisplayWindowId(),
+                VariableName = name,
+                Rect = rect,
+                Pinned = pinned
+            });
+        }
+
+        private void CloseAllDisplayWindows() => _displayWindows.Clear();
+
+        /// <summary>Closes the display window for the given variable name, if one is open (used by Display "close" mode).</summary>
+        private void CloseDisplayWindow(string variableName)
+        {
+            string name = (variableName ?? "").Trim();
+            if (string.IsNullOrEmpty(name)) return;
+            for (int i = _displayWindows.Count - 1; i >= 0; i--)
+                if (string.Equals(_displayWindows[i].VariableName, name, StringComparison.Ordinal))
+                    _displayWindows.RemoveAt(i);
+        }
+
+        private int AllocDisplayWindowId()
+        {
+            for (int id = SandboxImguiWindowIds.Timeline.DisplayBase;
+                 id < SandboxImguiWindowIds.Timeline.DisplayBase + SandboxImguiWindowIds.Timeline.DisplayBandSize; id++)
+            {
+                bool used = false;
+                foreach (var w in _displayWindows)
+                    if (w.WindowId == id) { used = true; break; }
+                if (!used) return id;
+            }
+            return SandboxImguiWindowIds.Timeline.DisplayBase; // fallback (band exhausted — practically unreachable)
+        }
+
+        /// <summary>
+        /// Resolves what a Display window shows: an override token (e.g. <c>%TIME</c>) computes its own
+        /// label + value; otherwise the label is the variable name and the value is read live from the run.
+        /// </summary>
+        private void ResolveDisplay(string name, out string label, out string value)
+        {
+            string key = (name ?? "").Trim();
+            var ov = DisplayOverrides.Get(key);
+            if (ov != null)
+            {
+                label = ov.Label;
+                value = ov.GetValue(new DisplayOverrideContext { ElapsedSeconds = GetCurrentRunElapsedSeconds() });
+                return;
+            }
+            label = key;
+            value = ReadDisplayValue(key);
+        }
+
+        /// <summary>Reads the live value of a variable as text, trying string, int, then bool. Null run = no value.</summary>
+        private string ReadDisplayValue(string name)
+        {
+            var vars = _runContext?.Variables;
+            if (vars == null) return "—";
+            if (vars.HasString(name)) return vars.GetString(name) ?? "";
+            if (vars.HasInt(name)) return vars.GetInt(name).ToString();
+            if (vars.HasBool(name)) return vars.GetBool(name) ? "True" : "False";
+            return "(undefined)";
+        }
+
+        /// <summary>Seconds the current run has been executing (excluding paused time); last run's duration when idle.</summary>
+        private float GetCurrentRunElapsedSeconds()
+        {
+            if (!_isRunning) return Mathf.Max(0f, _lastRunElapsedSeconds);
+            float totalPaused = _totalPausedDuration + (_isPaused ? (Time.realtimeSinceStartup - _pauseStartTime) : 0f);
+            return Mathf.Max(0f, (Time.realtimeSinceStartup - _timelineStartTime) - totalPaused);
+        }
+
+        private const float ResizableVarWindowMinWidth = 280f;
+        private const float ResizableVarWindowMinHeight = 180f;
+
+        /// <summary>
+        /// Pixel width for a variable-row value control so it fills the row but never stretches the scroll content.
+        /// Using a fixed width (instead of ExpandWidth) keeps long text from forcing the scroll content wider than
+        /// the window. Derived from the window width so it adapts when the window is resized.
+        /// </summary>
+        private static float VarRowValueWidth(float windowWidth, bool hasEditButton)
+        {
+            const float fixedCols = 72f + 36f + 24f; // name + type + delete button
+            const float chrome = 56f;                // vertical scrollbar + box/area padding + inter-control spacing
+            float editBtn = hasEditButton ? 40f : 0f;
+            return Mathf.Max(40f, windowWidth - fixedCols - chrome - editBtn);
+        }
+
+        /// <summary>Applies a pending resize delta (from a window's resize grip) to its rect, clamped to a sane range.</summary>
+        private static void ApplyWindowResize(ref Rect rect, ref Vector2 pendingDelta, float margin)
+        {
+            if (pendingDelta == Vector2.zero) return;
+            rect.width = Mathf.Clamp(rect.width + pendingDelta.x, ResizableVarWindowMinWidth, Mathf.Max(ResizableVarWindowMinWidth, Screen.width - 2f * margin));
+            rect.height = Mathf.Clamp(rect.height + pendingDelta.y, ResizableVarWindowMinHeight, Mathf.Max(ResizableVarWindowMinHeight, Screen.height - 2f * margin));
+            pendingDelta = Vector2.zero;
+        }
+
+        /// <summary>Draws a bottom-right resize grip inside a GUILayout window and accumulates drag delta (applied after the window returns).</summary>
+        private static void DrawWindowResizeGrip(Rect winRect, ref Vector2 pendingDelta, ref bool resizing)
+        {
+            var grip = new Rect(winRect.width - 18f, winRect.height - 18f, 16f, 16f);
+            GUI.Box(grip, "◢");
+            Event e = Event.current;
+            if (e.type == EventType.MouseDown && grip.Contains(e.mousePosition)) { resizing = true; e.Use(); }
+            else if (e.type == EventType.MouseUp && resizing) { resizing = false; }
+            else if (e.type == EventType.MouseDrag && resizing) { pendingDelta += e.delta; e.Use(); }
+        }
+
+        private void DrawDisplayWindows(float margin)
+        {
+            if (_displayWindows.Count == 0) return;
+            for (int i = 0; i < _displayWindows.Count; i++)
+            {
+                var w = _displayWindows[i];
+                w.Rect = GUI.Window(w.WindowId, w.Rect, DrawDisplayWindowContent, "");
+                if (w.PendingResizeDelta != Vector2.zero)
+                {
+                    w.Rect.width = Mathf.Max(DisplayWindowMinWidth, w.Rect.width + w.PendingResizeDelta.x);
+                    w.Rect.height = Mathf.Max(DisplayWindowMinHeight, w.Rect.height + w.PendingResizeDelta.y);
+                    w.PendingResizeDelta = Vector2.zero;
+                }
+                w.Rect.x = Mathf.Clamp(w.Rect.x, margin, Mathf.Max(margin, Screen.width - w.Rect.width - margin));
+                w.Rect.y = Mathf.Clamp(w.Rect.y, margin, Mathf.Max(margin, Screen.height - w.Rect.height - margin));
+                IMGUIUtils.EatInputInRect(w.Rect);
+                // Persist the rect of a pinned window whenever it was moved or resized.
+                if (w.Pinned && (!_pinnedDisplayRects.TryGetValue(w.VariableName, out Rect stored) || stored != w.Rect))
+                {
+                    _pinnedDisplayRects[w.VariableName] = w.Rect;
+                    MarkPinnedDisplayDirty();
+                }
+            }
+            // Remove windows closed via their X button (after drawing, to keep indices stable during the loop)
+            for (int i = _displayWindows.Count - 1; i >= 0; i--)
+                if (_displayWindows[i].PendingClose)
+                    _displayWindows.RemoveAt(i);
+        }
+
+        private static GUIStyle? _displayNameStyle;
+        private static GUIStyle? _displayValueStyle;
+
+        private static GUIStyle GetDisplayNameStyle()
+        {
+            if (_displayNameStyle != null) return _displayNameStyle;
+            _displayNameStyle = new GUIStyle(GuiSkinHelper.SafeLabelStyle())
+            {
+                fontSize = 16,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+                wordWrap = true,
+                normal = { textColor = new Color(0.8f, 0.85f, 1f) }
+            };
+            return _displayNameStyle;
+        }
+
+        private static GUIStyle GetDisplayValueStyle()
+        {
+            if (_displayValueStyle != null) return _displayValueStyle;
+            _displayValueStyle = new GUIStyle(GuiSkinHelper.SafeLabelStyle())
+            {
+                fontSize = 40,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+                wordWrap = true,
+                normal = { textColor = Color.white }
+            };
+            return _displayValueStyle;
+        }
+
+        private void DrawDisplayWindowContent(int id)
+        {
+            DisplayWindowState? w = null;
+            foreach (var ws in _displayWindows)
+                if (ws.WindowId == id) { w = ws; break; }
+            if (w == null) return;
+
+            // Manual close button, top-right corner
+            if (GUI.Button(new Rect(w.Rect.width - 22f, 4f, 18f, 18f), "x"))
+                w.PendingClose = true;
+
+            // Pin toggle, left of the close button. Pinned = persist this window's position/size for this variable.
+            if (GUI.Button(new Rect(w.Rect.width - 44f, 4f, 18f, 18f),
+                    new GUIContent(w.Pinned ? "◉" : "○", "Pin: remember this window's position and size for this variable across runs and sessions")))
+            {
+                w.Pinned = !w.Pinned;
+                if (w.Pinned)
+                    _pinnedDisplayRects[w.VariableName] = w.Rect;
+                else
+                    _pinnedDisplayRects.Remove(w.VariableName);
+                MarkPinnedDisplayDirty();
+            }
+
+            ResolveDisplay(w.VariableName, out string dispLabel, out string dispValue);
+            GUILayout.BeginArea(new Rect(8f, 24f, Mathf.Max(1f, w.Rect.width - 16f), Mathf.Max(1f, w.Rect.height - 48f)));
+            GUILayout.Label(dispLabel, GetDisplayNameStyle(), GUILayout.ExpandWidth(true));
+            GUILayout.FlexibleSpace();
+            GUILayout.Label(dispValue, GetDisplayValueStyle(), GUILayout.ExpandWidth(true));
+            GUILayout.FlexibleSpace();
+            GUILayout.EndArea();
+
+            // Resize grip, bottom-right corner. Delta is applied in DrawDisplayWindows after GUI.Window returns.
+            var grip = new Rect(w.Rect.width - 18f, w.Rect.height - 18f, 16f, 16f);
+            GUI.Box(grip, "◢");
+            Event e = Event.current;
+            if (e.type == EventType.MouseDown && grip.Contains(e.mousePosition)) { w.Resizing = true; e.Use(); }
+            else if (e.type == EventType.MouseUp && w.Resizing) { w.Resizing = false; }
+            else if (e.type == EventType.MouseDrag && w.Resizing) { w.PendingResizeDelta += e.delta; e.Use(); }
+
+            // Drag the window by its top bar (kept clear of the pin + close buttons)
+            GUI.DragWindow(new Rect(0, 0, Mathf.Max(1f, w.Rect.width - 48f), 22f));
         }
 
         /// <summary>Height of the scroll view that contains the multiline editor; enforces <see cref="ListOrDictEditorMaxHeightPx"/>.</summary>
@@ -550,47 +837,49 @@ namespace HS2SandboxPlugin
             GUILayout.Label(storeLabel, GUILayout.ExpandWidth(false));
 
             var snapshot = store.GetSnapshotForDisplay();
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Name", GUILayout.Width(72));
-            GUILayout.Label("Type", GUILayout.Width(36));
-            GUILayout.Label("Value", GUILayout.ExpandWidth(true));
-            GUILayout.Space(4);
-            GUILayout.Label("", GUILayout.Width(24)); // Del column
-            GUILayout.EndHorizontal();
-            GUILayout.BeginVertical(GUI.skin.box, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            _variablesScrollPosition = GUILayout.BeginScrollView(_variablesScrollPosition, GUILayout.ExpandWidth(true));
-            foreach (var (name, type, value) in snapshot)
+
+            // While running, the run store also holds the globals merged in at start. List those separately,
+            // at the bottom, behind a collapsible separator (hidden by default).
+            var globalNames = new HashSet<string>(StringComparer.Ordinal);
+            if (_isRunning)
+                foreach (var (gname, _, _) in _persistentVariables.GetSnapshotForDisplay())
+                    if (!string.IsNullOrEmpty(gname)) globalNames.Add(gname);
+
+            void DrawVarRow(string n, string type, string value)
             {
-                string n = name ?? "";
-                if (string.IsNullOrEmpty(n)) continue;
+                // Fixed value width derived from the window width so the field fills the row but never grows the
+                // scroll content (ExpandWidth would stretch the content to fit long text). Reserves the fixed
+                // columns, the scrollbar/padding, and the per-type Edit button.
+                bool hasEditBtn = type == "list" || type == "dict";
+                float valueWidth = VarRowValueWidth(_variablesWindowRect.width, hasEditBtn);
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(n, GUILayout.Width(72));
                 GUILayout.Label(type ?? "", GUILayout.Width(36));
                 if (type == "string")
                 {
                     string current = store.GetString(n);
-                    string newVal = GUILayout.TextField(current ?? "", GUILayout.ExpandWidth(true));
+                    string newVal = GUILayout.TextField(current ?? "", GUILayout.Width(valueWidth));
                     if (newVal != current)
                         store.SetString(n, newVal);
                 }
                 else if (type == "int")
                 {
                     int current = store.GetInt(n);
-                    string s = GUILayout.TextField(current.ToString(), GUILayout.ExpandWidth(true));
+                    string s = GUILayout.TextField(current.ToString(), GUILayout.Width(valueWidth));
                     if (int.TryParse(s, out int nVal))
                         store.SetInt(n, nVal);
                 }
                 else if (type == "bool")
                 {
                     bool current = store.GetBool(n);
-                    bool next = GUILayout.Toggle(current, current ? "True" : "False", GUILayout.ExpandWidth(true));
+                    bool next = GUILayout.Toggle(current, current ? "True" : "False", GUILayout.Width(valueWidth));
                     if (next != current)
                         store.SetBoolExclusive(n, next);
                 }
                 else if (type == "list")
                 {
                     string displayValue = value.Length > 60 ? value.Substring(0, 57) + "..." : value;
-                    GUILayout.Label(displayValue ?? "", GUILayout.ExpandWidth(true));
+                    GUILayout.Label(displayValue ?? "", GUILayout.Width(valueWidth));
                     if (GUILayout.Button("Edit", GUILayout.Width(36)))
                     {
                         _listEditorText = string.Join("\n", store.GetList(n));
@@ -604,7 +893,7 @@ namespace HS2SandboxPlugin
                 else if (type == "dict")
                 {
                     string displayValue = value.Length > 60 ? value.Substring(0, 57) + "..." : value;
-                    GUILayout.Label(displayValue ?? "", GUILayout.ExpandWidth(true));
+                    GUILayout.Label(displayValue ?? "", GUILayout.Width(valueWidth));
                     if (GUILayout.Button("Edit", GUILayout.Width(36)))
                     {
                         _dictEditorText = SerializeDictEditorText(store.GetDict(n));
@@ -618,6 +907,38 @@ namespace HS2SandboxPlugin
                 if (GUILayout.Button("X", GUILayout.Width(24)))
                     store.Remove(n);
                 GUILayout.EndHorizontal();
+            }
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("Name", GUILayout.Width(72));
+            GUILayout.Label("Type", GUILayout.Width(36));
+            GUILayout.Label("Value", GUILayout.ExpandWidth(true));
+            GUILayout.Space(4);
+            GUILayout.Label("", GUILayout.Width(24)); // Del column
+            GUILayout.EndHorizontal();
+            GUILayout.BeginVertical(GUI.skin.box, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            _variablesScrollPosition = GUILayout.BeginScrollView(_variablesScrollPosition, GUILayout.ExpandWidth(true));
+            int globalCount = 0;
+            foreach (var (name, type, value) in snapshot)
+            {
+                string n = name ?? "";
+                if (string.IsNullOrEmpty(n)) continue;
+                if (globalNames.Contains(n)) { globalCount++; continue; }
+                DrawVarRow(n, type, value);
+            }
+            if (globalCount > 0)
+            {
+                GUILayout.Space(4);
+                if (GUILayout.Button((_showGlobalsInVarWindow ? "▼ " : "▶ ") + $"Global variables ({globalCount})", GUILayout.ExpandWidth(true)))
+                    _showGlobalsInVarWindow = !_showGlobalsInVarWindow;
+                if (_showGlobalsInVarWindow)
+                    foreach (var (name, type, value) in snapshot)
+                    {
+                        string n = name ?? "";
+                        if (string.IsNullOrEmpty(n)) continue;
+                        if (!globalNames.Contains(n)) continue;
+                        DrawVarRow(n, type, value);
+                    }
             }
             GUILayout.EndScrollView();
             GUILayout.EndVertical();
@@ -700,7 +1021,9 @@ namespace HS2SandboxPlugin
             }
             GUILayout.EndHorizontal();
 
+            GUILayout.Space(10);
             GUILayout.EndVertical();
+            DrawWindowResizeGrip(_variablesWindowRect, ref _variablesWinResizeDelta, ref _variablesWinResizing);
             GUI.DragWindow(new Rect(0, 0, _variablesWindowRect.width, 20));
             IMGUIUtils.EatInputInRect(_variablesWindowRect);
         }
@@ -714,6 +1037,12 @@ namespace HS2SandboxPlugin
             _persistentVarsDirtyTime = Time.realtimeSinceStartup;
         }
 
+        private void MarkPinnedDisplayDirty()
+        {
+            _pinnedDisplayDirty = true;
+            _pinnedDisplayDirtyTime = Time.realtimeSinceStartup;
+        }
+
         private void Update()
         {
             _activeCommands ??= _commands;
@@ -721,6 +1050,11 @@ namespace HS2SandboxPlugin
             {
                 _persistentVarsDirty = false;
                 SavePersistentVars();
+            }
+            if (_pinnedDisplayDirty && Time.realtimeSinceStartup - _pinnedDisplayDirtyTime >= PersistentVarsSaveDelay)
+            {
+                _pinnedDisplayDirty = false;
+                SavePinnedDisplayRects();
             }
             // Autoscroll: find which index in _activeCommands is currently executing
             int autoscrollIdx = GetRunningIndexInActiveView();
@@ -809,6 +1143,17 @@ namespace HS2SandboxPlugin
                     if (cmd.Enabled && err != null)
                         _frameAnyInvalidEnabled = true;
                     cmd.SimulateVariableEffects(vs);
+                }
+
+                // Structural validation of the block-if construct(s) for the currently viewed list (root or sub).
+                // Attaches the error to the offending row so it surfaces like any other validation error.
+                string? chainErr = SubTimelineCommand.ValidateIfChainStructure(_activeCommands, out int chainErrIdx);
+                if (chainErr != null)
+                {
+                    int row = (chainErrIdx >= 0 && chainErrIdx < _frameValidationErrors.Length) ? chainErrIdx : 0;
+                    if (row >= 0 && row < _frameValidationErrors.Length && _frameValidationErrors[row] == null)
+                        _frameValidationErrors[row] = chainErr;
+                    _frameAnyInvalidEnabled = true;
                 }
             }
 
@@ -907,6 +1252,8 @@ namespace HS2SandboxPlugin
                     GUILayout.Space(2);
                     DrawAddButton("Accessory", "accessory_state", btnW, btnH);
                     GUILayout.Space(2);
+                    DrawAddButton("GDC Wardrobe", "gdc_wardrobe_state", btnW, btnH);
+                    GUILayout.Space(2);
                     DrawAddButton("Camera", "set_camera_by_name", btnW, btnH);
                     GUILayout.Space(2);
                     DrawAddButton("Sel Object", "select_object_by_name", btnW, btnH);
@@ -935,18 +1282,18 @@ namespace HS2SandboxPlugin
                     GUILayout.Space(2);
                     DrawAddButton("Str Repl", "str_replace", btnW, btnH);
                     GUILayout.Space(2);
+                    DrawAddButton("Str Split", "str_split", btnW, btnH);
+                    GUILayout.Space(2);
                     DrawAddButton("Calc", "calc", btnW, btnH);
                     GUILayout.Space(2);
-                    DrawAddButton("If", "if", btnW, btnH);
+                    DrawAddButton("While", "if", btnW, btnH);
                     break;
                 case 8: // Advanced Variables
                     DrawAddButton("Set List", "set_list", btnW, btnH);
                     GUILayout.Space(2);
                     DrawAddButton("List", "list", btnW, btnH);
                     GUILayout.Space(2);
-                    DrawAddButton("List Insert", "list_insert", btnW, btnH);
-                    GUILayout.Space(2);
-                    DrawAddButton("List Remove", "list_remove", btnW, btnH);
+                    DrawAddButton("Range", "range", btnW, btnH);
                     GUILayout.Space(2);
                     DrawAddButton("Dict Set", "dict_set", btnW, btnH);
                     GUILayout.Space(2);
@@ -968,14 +1315,7 @@ namespace HS2SandboxPlugin
                     GUILayout.Space(2);
                     DrawAddButton("Label", "label", btnW, btnH);
                     GUILayout.Space(2);
-                    DrawAddButton("Sub", "sub_timeline", btnW, btnH);
-                    GUILayout.Space(2);
-                    DrawAddButton("Return", "return", btnW, btnH);
-                    if (inSubView)
-                    {
-                        GUILayout.Space(2);
-                        DrawAddButton("Param", "sub_timeline_param", btnW, btnH);
-                    }
+                    DrawAddButton("Display", "display", btnW, btnH);
                     break;
                 case 11: // Video
                     DrawAddButton("Record", "video_record", btnW, btnH);
@@ -986,6 +1326,30 @@ namespace HS2SandboxPlugin
                     DrawAddButton("Outfit name", "outfit_by_name", btnW, btnH);
                     GUILayout.Space(2);
                     DrawAddButton("Get Fashion", "get_fashion", btnW, btnH);
+                    break;
+                case 13: // Pose
+                    DrawAddButton("Apply", "pose_apply", btnW, btnH);
+                    GUILayout.Space(2);
+                    DrawAddButton("Group", "pose_apply_group", btnW, btnH);
+                    break;
+                case 14: // Subtimeline
+                    DrawAddButton("Sub", "sub_timeline", btnW, btnH);
+                    GUILayout.Space(2);
+                    DrawAddButton("Return", "return", btnW, btnH);
+                    if (inSubView)
+                    {
+                        GUILayout.Space(2);
+                        DrawAddButton("Param", "sub_timeline_param", btnW, btnH);
+                    }
+                    // Block-if markers work on the main timeline and inside subtimelines, repeated and nested.
+                    GUILayout.Space(8);
+                    DrawAddButton("If", "sub_if", btnW, btnH);
+                    GUILayout.Space(2);
+                    DrawAddButton("Else If", "sub_elseif", btnW, btnH);
+                    GUILayout.Space(2);
+                    DrawAddButton("Else", "sub_else", btnW, btnH);
+                    GUILayout.Space(2);
+                    DrawAddButton("End If", "sub_endif", btnW, btnH);
                     break;
             }
             
@@ -1085,6 +1449,10 @@ namespace HS2SandboxPlugin
             bool autoscroll = GUILayout.Toggle(_autoscrollDuringRun, "Autoscroll", GUILayout.Width(72), GUILayout.Height(26));
             if (autoscroll != _autoscrollDuringRun)
                 _autoscrollDuringRun = autoscroll;
+            GUILayout.Space(4);
+            bool debug = GUILayout.Toggle(_debugMode, new GUIContent("Debug", "Auto-pause after every command (step through the run). Can be toggled while running."), GUILayout.Width(60), GUILayout.Height(26));
+            if (debug != _debugMode)
+                _debugMode = debug;
             float displayElapsed = GetDisplayElapsedSeconds();
             if (displayElapsed >= 0f)
             {
@@ -1153,6 +1521,11 @@ namespace HS2SandboxPlugin
                     if (newTpl != isTpl)
                     {
                         _subTimelineTemplateFlags[_currentSubTimelineOwner.Id] = newTpl;
+                        // Turning the flag off leaves any reference rows sharing this now-non-template id,
+                        // which is the invalid "fused but not a template" state. Split them into
+                        // independent definitions so each instance can be edited separately.
+                        if (!newTpl)
+                            NormalizeSubTimelineBodySharing();
                         SaveTimeline();
                     }
                 }
@@ -1165,6 +1538,9 @@ namespace HS2SandboxPlugin
             // Re-check size: toolbar buttons above may have added commands to _activeCommands
             if (_frameValidationErrors == null || _frameValidationErrors.Length != _activeCommands.Count)
                 _frameValidationErrors = new string?[_activeCommands.Count];
+
+            // Indent depth per row for subtimeline if-blocks (recomputed each frame).
+            int[] ifChainIndents = ComputeIfChainIndents(_activeCommands);
 
             for (int i = 0; i < _activeCommands.Count; i++)
             {
@@ -1238,6 +1614,9 @@ namespace HS2SandboxPlugin
                     rowStyle = GetInvalidRowHighlightStyle();
                 GUILayout.BeginVertical(rowStyle, GUILayout.ExpandWidth(true), GUILayout.Height(ListRowHeight));
                 GUILayout.BeginHorizontal(GUILayout.ExpandWidth(true));
+                int rowIndent = (ifChainIndents != null && i < ifChainIndents.Length) ? ifChainIndents[i] : 0;
+                if (rowIndent > 0)
+                    GUILayout.Space(rowIndent * IfBlockIndentWidth);
                 Color? labelRowContentColor = isLabelLike ? (Color?)GUI.contentColor : null;
                 if (isLabelLike)
                     GUI.contentColor = Color.white;
@@ -1350,6 +1729,15 @@ namespace HS2SandboxPlugin
                 }
                 ctx.RecordMouse = () => StartRecordMouse(cmd);
                 cmd.DrawInlineConfig(ctx);
+                if (!_isRunning && GUILayout.Button(new GUIContent("Dup", "Duplicate this command (clones subtimeline contents)"), GUILayout.Width(34)))
+                {
+                    var clone = CloneCommandDeep(cmd);
+                    if (clone != null)
+                    {
+                        _activeCommands.Insert(i + 1, clone);
+                        SaveTimeline();
+                    }
+                }
                 if (!_isRunning && GUILayout.Button("X", GUILayout.Width(22)))
                 {
                     _activeCommands.RemoveAt(i);
@@ -1676,25 +2064,66 @@ namespace HS2SandboxPlugin
             _dictEditorOpen = true;
         }
 
+        private static bool ListContainsCommand<T>(List<TimelineCommand> list) where T : TimelineCommand
+        {
+            foreach (var c in list)
+                if (c is T) return true;
+            return false;
+        }
+
+        private const float IfBlockIndentWidth = 16f;
+
+        /// <summary>
+        /// Per-row indent depth so the contents between If/Else If/Else and End If are visually nested.
+        /// Markers sit at the outer level, the commands inside each branch one level deeper. Clamped at 0
+        /// so malformed constructs never produce negative indent.
+        /// </summary>
+        private static int[] ComputeIfChainIndents(List<TimelineCommand> cmds)
+        {
+            var indents = new int[cmds.Count];
+            int depth = 0;
+            for (int i = 0; i < cmds.Count; i++)
+            {
+                var c = cmds[i];
+                if (c is SubBlockIfCommand)
+                {
+                    indents[i] = depth;
+                    depth++;
+                }
+                else if (c is SubBlockElseIfCommand || c is SubBlockElseCommand)
+                {
+                    depth = Mathf.Max(0, depth - 1);
+                    indents[i] = depth;
+                    depth++;
+                }
+                else if (c is SubBlockEndIfCommand)
+                {
+                    depth = Mathf.Max(0, depth - 1);
+                    indents[i] = depth;
+                }
+                else
+                {
+                    indents[i] = depth;
+                }
+            }
+            return indents;
+        }
+
         private void AddCommand(string typeId)
         {
             try
             {
-                if (typeId == "sub_timeline_param")
+                // The Param command is subtimeline-only; the block-if markers (sub_if/elseif/else/endif) are now
+                // allowed on the main timeline too and may be repeated / nested freely (validated structurally).
+                if (typeId == "sub_timeline_param" && _viewStack.Count == 0)
                 {
-                    if (_viewStack.Count == 0)
-                    {
-                        SandboxServices.Log.LogWarning("Param can only be added inside a subtimeline.");
-                        return;
-                    }
-                    foreach (var c in _activeCommands)
-                    {
-                        if (c is SubTimelineParamCommand)
-                        {
-                            SandboxServices.Log.LogWarning("This subtimeline already has a Param command.");
-                            return;
-                        }
-                    }
+                    SandboxServices.Log.LogWarning($"'{typeId}' can only be added inside a subtimeline.");
+                    return;
+                }
+                if (typeId == "sub_timeline_param" && ListContainsCommand<SubTimelineParamCommand>(_activeCommands))
+                {
+                    SandboxServices.Log.LogWarning("This subtimeline already has a Param command.");
+                    return;
                 }
                 _activeCommands.Add(TimelineCommandFactory.Create(typeId));
                 SaveTimeline();
@@ -1840,6 +2269,108 @@ namespace HS2SandboxPlugin
             var acc = new List<SubTimelineCommand>();
             CollectSubTimelineCommandsRecursive(_commands, acc);
             return acc;
+        }
+
+        /// <summary>
+        /// Repairs the invalid state where multiple subtimeline rows share the same definition id
+        /// without that definition being a template. Body sharing is keyed purely on id, so any two
+        /// rows that end up with the same id (resolved template references, merged/imported timelines
+        /// derived from a common ancestor) get silently fused and edited together. This walks the tree
+        /// top-down: the first row keeps the id, every further row that shares a non-template id is split
+        /// off into an independent definition (fresh id + deep-copied body, recursively re-id'ing nested
+        /// subtimelines). Genuine template definitions keep their intended sharing.
+        /// </summary>
+        private void NormalizeSubTimelineBodySharing()
+        {
+            var usedIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var st in EnumerateAllSubTimelineCommands())
+                usedIds.Add(st.Id);
+            var ownerById = new Dictionary<string, List<TimelineCommand>>(StringComparer.Ordinal);
+            NormalizeSubTimelineList(_commands, ownerById, usedIds);
+        }
+
+        private void NormalizeSubTimelineList(
+            List<TimelineCommand> list,
+            Dictionary<string, List<TimelineCommand>> ownerById,
+            HashSet<string> usedIds)
+        {
+            foreach (var cmd in list)
+            {
+                if (!(cmd is SubTimelineCommand st)) continue;
+                bool isTemplate = _subTimelineTemplateFlags.TryGetValue(st.Id, out bool t) && t;
+                if (ownerById.TryGetValue(st.Id, out var owner))
+                {
+                    // This id is already owned by an earlier row.
+                    if (isTemplate && ReferenceEquals(owner, st.SubCommands))
+                    {
+                        // Legit shared template reference; owner body already normalized — do not recurse again.
+                        continue;
+                    }
+                    // Accidental fusion: split this row into an independent definition.
+                    string newId = NewUniqueSubTimelineId(usedIds);
+                    var clone = CloneSubTimelineBodyDeep(st.SubCommands, usedIds);
+                    st.RebindToSharedDefinition(newId, clone);
+                    ownerById[newId] = clone;
+                    NormalizeSubTimelineList(clone, ownerById, usedIds);
+                }
+                else
+                {
+                    ownerById[st.Id] = st.SubCommands;
+                    usedIds.Add(st.Id);
+                    NormalizeSubTimelineList(st.SubCommands, ownerById, usedIds);
+                }
+            }
+        }
+
+        /// <summary>Deep-copies a subtimeline body into a fully independent list, assigning fresh unique ids to nested subtimelines.</summary>
+        private static List<TimelineCommand> CloneSubTimelineBodyDeep(List<TimelineCommand> body, HashSet<string> usedIds)
+        {
+            var result = new List<TimelineCommand>(body.Count);
+            foreach (var src in body)
+            {
+                if (src == null) continue;
+                TimelineCommand c;
+                try
+                {
+                    c = TimelineCommandFactory.Create(src.TypeId);
+                    c.DeserializePayload(src.SerializePayload());
+                    c.Enabled = src.Enabled;
+                }
+                catch (Exception ex)
+                {
+                    SandboxServices.Log.LogWarning($"SubTimeline split: clone command {src.TypeId} failed: {ex.Message}");
+                    continue;
+                }
+                if (src is SubTimelineCommand srcSub && c is SubTimelineCommand dstSub)
+                {
+                    string newId = NewUniqueSubTimelineId(usedIds);
+                    dstSub.RebindToSharedDefinition(newId, CloneSubTimelineBodyDeep(srcSub.SubCommands, usedIds));
+                }
+                result.Add(c);
+            }
+            return result;
+        }
+
+        private static string NewUniqueSubTimelineId(HashSet<string> usedIds)
+        {
+            string id;
+            do { id = Guid.NewGuid().ToString("N"); } while (!usedIds.Add(id));
+            return id;
+        }
+
+        /// <summary>
+        /// Produces an independent deep clone of a single command. For a <see cref="SubTimelineCommand"/>
+        /// the nested body is cloned too and every subtimeline (the row itself and any nested ones) gets a
+        /// fresh unique id, so the duplicate is a standalone definition rather than a shared reference.
+        /// Returns <c>null</c> if cloning failed.
+        /// </summary>
+        private TimelineCommand? CloneCommandDeep(TimelineCommand src)
+        {
+            var usedIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var st in EnumerateAllSubTimelineCommands())
+                usedIds.Add(st.Id);
+            var cloned = CloneSubTimelineBodyDeep(new List<TimelineCommand> { src }, usedIds);
+            return cloned.Count > 0 ? cloned[0] : null;
         }
 
         private List<SavedSubTimelineDefinition> BuildSubTimelineDefinitionsForSave()
@@ -1995,6 +2526,8 @@ namespace HS2SandboxPlugin
                 Runner = this
             };
             var ctx = _runContext;
+            ctx.OpenDisplay = OpenDisplayWindow;
+            ctx.CloseDisplay = CloseDisplayWindow;
             ctx.Variables.CopyFrom(_persistentVariables);
             ctx.Variables.CopyFrom(_designTimeVariables);
 
@@ -2024,6 +2557,8 @@ namespace HS2SandboxPlugin
             _isRunning = false;
             _stopRequested = false;
             _isPaused = false;
+            // Close all Display windows when the timeline ends.
+            CloseAllDisplayWindows();
             if (_runContext != null)
             {
                 _runContext.PendingConfirmCallback = null;
@@ -2031,6 +2566,8 @@ namespace HS2SandboxPlugin
                 _runContext.PendingResolveCallback = null;
                 _runContext.PendingRetryCallback = null;
                 _runContext.SubTimelineParamRuntime = null;
+                _runContext.OpenDisplay = null;
+                _runContext.CloseDisplay = null;
                 _runContext = null;
             }
             // If execution was inside a subtimeline view, close it so root is shown again
@@ -2076,6 +2613,9 @@ namespace HS2SandboxPlugin
                 frame.Idx = index;
                 ctx.JumpTarget = null; // Clear stale target before executing this command
 
+                bool isIfChainCmd = cmd is SubBlockIfCommand || cmd is SubBlockElseIfCommand
+                    || cmd is SubBlockElseCommand || cmd is SubBlockEndIfCommand;
+
                 if (cmd is SubTimelineCommand sub)
                 {
                     // If a cross-level jump is targeting this subtimeline, start from that index
@@ -2087,6 +2627,22 @@ namespace HS2SandboxPlugin
                     yield return StartCoroutine(RunCommandList(sub.SubCommands, ctx, subStart));
                     ctx.SubTimelineParamRuntime = null;
                     if (_autoscrollDuringRun) CloseSubTimelineView();
+                }
+                else if (isIfChainCmd)
+                {
+                    // Only evaluate a block-if condition when this marker is an active branch candidate:
+                    // the If always, an Else If only while its chain is still searching for a matching branch. As a
+                    // fall-through terminator (after a taken block) it must NOT evaluate (and never block on Resolve).
+                    bool chainSearching = frame.IfSearchStack.Count > 0 && frame.IfSearchStack[frame.IfSearchStack.Count - 1];
+                    bool needEval = cmd is SubBlockIfCommand || (cmd is SubBlockElseIfCommand && chainSearching);
+                    if (needEval)
+                    {
+                        bool done = false;
+                        cmd.Execute(ctx, () => done = true);
+                        while (!done && !_stopRequested)
+                            yield return null;
+                        if (_stopRequested) break;
+                    }
                 }
                 else
                 {
@@ -2104,6 +2660,14 @@ namespace HS2SandboxPlugin
                     ctx.RegisterCheckpoint(name, cmds, index);
                 }
 
+                // Debug mode: auto-pause after each executed command so the user can step through the run.
+                // Read live each iteration, so the toggle takes effect immediately when turned on/off.
+                if (_debugMode && !_stopRequested && !_isPaused)
+                {
+                    _pauseStartTime = Time.realtimeSinceStartup;
+                    _isPaused = true;
+                }
+
                 while (_isPaused && !_stopRequested)
                     yield return null;
                 if (_stopRequested) break;
@@ -2114,12 +2678,26 @@ namespace HS2SandboxPlugin
                     break; // Exit this command list; parent continues after the SubTimelineCommand, or RunTimeline ends the run
                 }
 
+                // Subtimeline block-if routing (If / Else If / Else / End If). When a condition was evaluated
+                // above, its result is in ctx.IfChainConditionResult; here we navigate the block accordingly.
+                if (isIfChainCmd)
+                {
+                    int nav = ResolveIfChainNavigation(cmds, index, cmd, frame, ctx);
+                    if (nav == IfChainExit)
+                        break; // No End If: a completed/false branch exits the subtimeline (parent continues)
+                    index = nav;
+                    frame.Idx = index;
+                    continue;
+                }
+
                 if (ctx.JumpTarget.HasValue)
                 {
                     var target = ctx.JumpTarget.Value;
                     if (target.List == cmds)
                     {
-                        // Same-level jump: update index and continue
+                        // Same-level jump: a checkpoint jump is a goto that breaks structured block nesting,
+                        // so drop any open if-chain state to avoid leaking stack entries across loop iterations.
+                        frame.IfSearchStack.Clear();
                         index = target.Idx;
                         ctx.JumpTarget = null;
                         frame.Idx = index;
@@ -2153,6 +2731,106 @@ namespace HS2SandboxPlugin
 
             ctx.CommandListScope.RemoveAt(ctx.CommandListScope.Count - 1);
             _runningStack.Remove(frame);
+        }
+
+        /// <summary>Sentinel returned by <see cref="ResolveIfChainNavigation"/> meaning "exit the current command list".</summary>
+        private const int IfChainExit = int.MinValue;
+
+        /// <summary>
+        /// Computes the next index for a block-if marker, supporting nested and repeated blocks. The per-frame
+        /// <c>IfSearchStack</c> tracks one entry per open If..End If on the execution path (innermost last):
+        /// an If pushes, an End If pops, and the top entry's flag says whether that chain is still searching
+        /// for a branch (so a marker reached by fall-through after a taken branch terminates instead of being
+        /// evaluated). All scans are depth-aware so inner blocks are skipped as opaque units.
+        /// Returns <see cref="IfChainExit"/> only on a malformed (unbalanced) construct, which validation prevents.
+        /// </summary>
+        private int ResolveIfChainNavigation(List<TimelineCommand> cmds, int index, TimelineCommand cmd, RunFrame frame, TimelineContext ctx)
+        {
+            var stack = frame.IfSearchStack;
+            if (cmd is SubBlockIfCommand)
+            {
+                bool matched = ctx.IfChainConditionResult;
+                stack.Add(!matched); // searching = no branch taken yet
+                if (matched)
+                    return index + 1; // condition true → run the block below
+                return NextSameDepthMarker(cmds, index); // route to the next branch at this depth
+            }
+            if (cmd is SubBlockElseIfCommand)
+            {
+                bool searching = stack.Count > 0 && stack[stack.Count - 1];
+                if (searching)
+                {
+                    if (ctx.IfChainConditionResult)
+                    {
+                        stack[stack.Count - 1] = false;
+                        return index + 1; // this branch matched → run its block
+                    }
+                    return NextSameDepthMarker(cmds, index); // keep searching
+                }
+                return MatchingEndIf(cmds, index); // fall-through after a taken block → skip to End If
+            }
+            if (cmd is SubBlockElseCommand)
+            {
+                bool searching = stack.Count > 0 && stack[stack.Count - 1];
+                if (searching)
+                {
+                    stack[stack.Count - 1] = false;
+                    return index + 1; // no earlier branch matched → run else block
+                }
+                return MatchingEndIf(cmds, index); // fall-through after a taken block → skip to End If
+            }
+            if (cmd is SubBlockEndIfCommand)
+            {
+                if (stack.Count > 0) stack.RemoveAt(stack.Count - 1);
+                return index + 1;
+            }
+            return index + 1;
+        }
+
+        /// <summary>
+        /// From an If/Else If marker at <paramref name="fromIndex"/>, the index of the next branch marker
+        /// (Else If / Else / End If) at the SAME nesting depth, skipping fully-nested If..End If blocks.
+        /// Returns <see cref="IfChainExit"/> when the list is unbalanced.
+        /// </summary>
+        private static int NextSameDepthMarker(List<TimelineCommand> cmds, int fromIndex)
+        {
+            int depth = 0;
+            for (int j = fromIndex + 1; j < cmds.Count; j++)
+            {
+                var c = cmds[j];
+                if (c == null || !c.Enabled) continue;
+                if (c is SubBlockIfCommand) { depth++; continue; }
+                if (c is SubBlockEndIfCommand)
+                {
+                    if (depth == 0) return j; // our matching End If
+                    depth--;
+                    continue;
+                }
+                if (depth == 0 && (c is SubBlockElseIfCommand || c is SubBlockElseCommand))
+                    return j;
+            }
+            return IfChainExit;
+        }
+
+        /// <summary>
+        /// From a branch marker at <paramref name="fromIndex"/>, the index of the matching End If at the same
+        /// nesting depth (skipping nested blocks). Returns <see cref="IfChainExit"/> when the list is unbalanced.
+        /// </summary>
+        private static int MatchingEndIf(List<TimelineCommand> cmds, int fromIndex)
+        {
+            int depth = 0;
+            for (int j = fromIndex + 1; j < cmds.Count; j++)
+            {
+                var c = cmds[j];
+                if (c == null || !c.Enabled) continue;
+                if (c is SubBlockIfCommand) { depth++; continue; }
+                if (c is SubBlockEndIfCommand)
+                {
+                    if (depth == 0) return j;
+                    depth--;
+                }
+            }
+            return IfChainExit;
         }
 
         /// <summary>
@@ -2216,31 +2894,33 @@ namespace HS2SandboxPlugin
             {
                 string n = name ?? "";
                 if (string.IsNullOrEmpty(n)) continue;
+                bool hasEditBtn = type == "list" || type == "dict";
+                float valueWidth = VarRowValueWidth(_persistentVarsWindowRect.width, hasEditBtn);
                 GUILayout.BeginHorizontal();
                 GUILayout.Label(n, GUILayout.Width(72));
                 GUILayout.Label(type ?? "", GUILayout.Width(36));
                 if (type == "string")
                 {
                     string current = _persistentVariables.GetString(n);
-                    string newVal = GUILayout.TextField(current ?? "", GUILayout.ExpandWidth(true));
+                    string newVal = GUILayout.TextField(current ?? "", GUILayout.Width(valueWidth));
                     if (newVal != current) { _persistentVariables.SetString(n, newVal); MarkPersistentVarsDirty(); }
                 }
                 else if (type == "int")
                 {
                     int current = _persistentVariables.GetInt(n);
-                    string s = GUILayout.TextField(current.ToString(), GUILayout.ExpandWidth(true));
+                    string s = GUILayout.TextField(current.ToString(), GUILayout.Width(valueWidth));
                     if (int.TryParse(s, out int nVal) && nVal != current) { _persistentVariables.SetInt(n, nVal); MarkPersistentVarsDirty(); }
                 }
                 else if (type == "bool")
                 {
                     bool current = _persistentVariables.GetBool(n);
-                    bool next = GUILayout.Toggle(current, current ? "True" : "False", GUILayout.ExpandWidth(true));
+                    bool next = GUILayout.Toggle(current, current ? "True" : "False", GUILayout.Width(valueWidth));
                     if (next != current) { _persistentVariables.SetBoolExclusive(n, next); MarkPersistentVarsDirty(); }
                 }
                 else if (type == "list")
                 {
                     string displayValue = value.Length > 60 ? value.Substring(0, 57) + "..." : value;
-                    GUILayout.Label(displayValue ?? "", GUILayout.ExpandWidth(true));
+                    GUILayout.Label(displayValue ?? "", GUILayout.Width(valueWidth));
                     if (GUILayout.Button("Edit", GUILayout.Width(36)))
                     {
                         _listEditorText = string.Join("\n", _persistentVariables.GetList(n));
@@ -2253,7 +2933,7 @@ namespace HS2SandboxPlugin
                 else if (type == "dict")
                 {
                     string displayValue = value.Length > 60 ? value.Substring(0, 57) + "..." : value;
-                    GUILayout.Label(displayValue ?? "", GUILayout.ExpandWidth(true));
+                    GUILayout.Label(displayValue ?? "", GUILayout.Width(valueWidth));
                     if (GUILayout.Button("Edit", GUILayout.Width(36)))
                     {
                         _dictEditorText = SerializeDictEditorText(_persistentVariables.GetDict(n));
@@ -2333,7 +3013,9 @@ namespace HS2SandboxPlugin
             }
             GUILayout.EndHorizontal();
 
+            GUILayout.Space(10);
             GUILayout.EndVertical();
+            DrawWindowResizeGrip(_persistentVarsWindowRect, ref _persistentVarsWinResizeDelta, ref _persistentVarsWinResizing);
             GUI.DragWindow(new Rect(0, 0, _persistentVarsWindowRect.width, 20));
             IMGUIUtils.EatInputInRect(_persistentVarsWindowRect);
         }
@@ -2367,6 +3049,65 @@ namespace HS2SandboxPlugin
             catch (Exception ex)
             {
                 SandboxServices.Log.LogError($"Load persistent vars failed: {ex.Message}");
+            }
+        }
+
+        private const char PinnedDisplaySeparator = (char)1;
+
+        private void SavePinnedDisplayRects()
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(_pinnedDisplayPath) ?? "";
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+                var sb = new StringBuilder();
+                foreach (var kv in _pinnedDisplayRects)
+                {
+                    string name = kv.Key ?? "";
+                    if (name.Length == 0 || name.IndexOf(PinnedDisplaySeparator) >= 0 || name.IndexOf('\n') >= 0 || name.IndexOf('\r') >= 0)
+                        continue; // names with separators/newlines can't round-trip in this line format
+                    Rect r = kv.Value;
+                    sb.Append(name).Append(PinnedDisplaySeparator)
+                      .Append(r.x.ToString(CultureInfo.InvariantCulture)).Append(PinnedDisplaySeparator)
+                      .Append(r.y.ToString(CultureInfo.InvariantCulture)).Append(PinnedDisplaySeparator)
+                      .Append(r.width.ToString(CultureInfo.InvariantCulture)).Append(PinnedDisplaySeparator)
+                      .Append(r.height.ToString(CultureInfo.InvariantCulture)).Append('\n');
+                }
+                File.WriteAllText(_pinnedDisplayPath, sb.ToString());
+            }
+            catch (Exception ex)
+            {
+                SandboxServices.Log.LogError($"Save display pins failed: {ex.Message}");
+            }
+        }
+
+        private void LoadPinnedDisplayRects()
+        {
+            try
+            {
+                _pinnedDisplayRects.Clear();
+                if (!File.Exists(_pinnedDisplayPath)) return;
+                foreach (string rawLine in File.ReadAllLines(_pinnedDisplayPath))
+                {
+                    string line = rawLine ?? "";
+                    if (line.Length == 0) continue;
+                    string[] p = line.Split(PinnedDisplaySeparator);
+                    if (p.Length < 5) continue;
+                    string name = p[0] ?? "";
+                    if (string.IsNullOrEmpty(name)) continue;
+                    if (float.TryParse(p[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float x)
+                        && float.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float y)
+                        && float.TryParse(p[3], NumberStyles.Float, CultureInfo.InvariantCulture, out float w)
+                        && float.TryParse(p[4], NumberStyles.Float, CultureInfo.InvariantCulture, out float h))
+                    {
+                        _pinnedDisplayRects[name] = new Rect(x, y, Mathf.Max(DisplayWindowMinWidth, w), Mathf.Max(DisplayWindowMinHeight, h));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                SandboxServices.Log.LogError($"Load display pins failed: {ex.Message}");
             }
         }
 
@@ -2475,12 +3216,22 @@ namespace HS2SandboxPlugin
         }
 
         /// <summary>Maps legacy command type ids to current equivalents (e.g. vnge_first -> vnge_load_scene with payload 1).</summary>
-        private static void MigrateLegacyCommand(ref string typeId, ref string payload)
+        internal static void MigrateLegacyCommand(ref string typeId, ref string payload)
         {
             if (typeId == "vnge_first")
             {
                 typeId = "vnge_load_scene";
                 payload = "1";
+            }
+            else if (typeId == "list_insert")
+            {
+                payload = ListCommand.MigrateInsertPayload(payload);
+                typeId = "list";
+            }
+            else if (typeId == "list_remove")
+            {
+                payload = ListCommand.MigrateRemovePayload(payload);
+                typeId = "list";
             }
         }
 
@@ -2514,6 +3265,7 @@ namespace HS2SandboxPlugin
                 if (TryParseTimelineJson(json, out List<SavedTimelineEntry>? entries) && entries != null)
                     LoadCommandListFromEntries(entries, bodies, _commands);
                 ApplySavedVariables(json, replace);
+                NormalizeSubTimelineBodySharing();
                 return;
             }
             List<SavedTimelineEntry>? entriesLegacy = null;
@@ -2521,12 +3273,14 @@ namespace HS2SandboxPlugin
             {
                 LoadCommandListFromEntries(entriesLegacy, bodies: null, _commands);
                 ApplySavedVariables(json, replace);
+                NormalizeSubTimelineBodySharing();
                 return;
             }
             var wrapper = JsonUtility.FromJson<SavedTimelineWrapper>(json);
             if (wrapper?.entries != null && wrapper.entries.Length > 0)
                 LoadCommandListFromEntries(new List<SavedTimelineEntry>(wrapper.entries), bodies: null, _commands);
             ApplySavedVariables(json, replace);
+            NormalizeSubTimelineBodySharing();
         }
 
         private void ApplySavedVariables(string json, bool replace, TimelineVariableStore? target = null)

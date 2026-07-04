@@ -989,7 +989,7 @@ namespace HS2SandboxPlugin
             }
             catch (Exception ex)
             {
-                SandboxServices.Log.LogError($"PoseBrowser: Failed to apply pose: {ex.Message}");
+                SandboxServices.Log.LogError($"PoseBrowser: Failed to apply pose '{item?.FilePath}': {ex}");
                 return false;
             }
         }

@@ -118,6 +118,13 @@ namespace HS2SandboxPlugin
                 _showGroupNamePopup = true;
             });
 
+            wrap.AddButton("Copy path", barBtnH, barBtnMinW, () =>
+            {
+                string gp = !StringEx.IsNullOrWhiteSpace(group.Name) ? group.Name.Trim() : group.Id;
+                GUIUtility.systemCopyBuffer = gp;
+                SandboxServices.Log.LogMessage($"PoseBrowser: copied group path to clipboard: {gp}");
+            });
+
             wrap.AddButton("Tags…", barBtnH, barBtnMinW, () => OpenGroupTagsForGroupIds(new[] { group.Id }));
             wrap.AddButton("Ungroup", barBtnH, barBtnMinW, () => UngroupEntity(group));
             wrap.AddButton("Export…", barBtnH, barBtnMinW, () => ExportGroupToDisk(group));

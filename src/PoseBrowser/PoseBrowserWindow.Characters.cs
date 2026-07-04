@@ -76,7 +76,10 @@ namespace HS2SandboxPlugin
             ApplyPosesListToSelectedCharacters(GetGroupMemberItems(groupId), groupId);
         }
 
-        private void ApplyPosesListToSelectedCharacters(IList<PoseGridItem> poses, string? knownGroupId = null)
+        private void ApplyPosesListToSelectedCharacters(
+            IList<PoseGridItem> poses,
+            string? knownGroupId = null,
+            IList<OCIChar>? characterOverride = null)
         {
             _characterConfig.ReloadFromDisk();
 
@@ -97,7 +100,9 @@ namespace HS2SandboxPlugin
             foreach (var pose in poses)
                 _tagDb.ApplyToItem(pose);
 
-            var chars = _dataService.GetSelectedCharacters().ToList();
+            var chars = characterOverride != null
+                ? new List<OCIChar>(characterOverride)
+                : _dataService.GetSelectedCharacters().ToList();
             RecordPoseHistoryBeforeMultiApply(poses, chars);
             if (poses.Count == 0)
             {

@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Studio;
 using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
     /// <summary>
-    /// Provides a stable mapping from accessory slots to Studio's accessory state API.
-    /// No longer depends on finding UI GameObjects; instead uses fixed indices into MPCharCtrl.stateInfo.
+    /// Provides a stable mapping from accessory slots to Studio's accessory state API. Applies the state directly
+    /// on the currently selected Studio characters (<see cref="OCIChar"/>) — no manipulate panel needs to be open.
     /// </summary>
     public static class AccessoryStateCache
     {
@@ -63,6 +64,7 @@ namespace HS2SandboxPlugin
         public static bool PressState(string slotKey, int stateIndex)
         {
             if (string.IsNullOrEmpty(slotKey)) return false;
+            if (!_fetched) Fetch();
 
             var entry = Slots.FirstOrDefault(s => string.Equals(s.DisplayName, slotKey, StringComparison.OrdinalIgnoreCase));
             if (entry == null)
@@ -71,29 +73,37 @@ namespace HS2SandboxPlugin
             int clampedState = Mathf.Clamp(stateIndex, 0, entry.StateCount - 1);
             bool turnOn = clampedState == 0;
 
-            // Prefer the direct MPCharCtrl.stateInfo API when available
-            if (string.Equals(entry.DisplayName, SlotNameAllSlots, StringComparison.OrdinalIgnoreCase))
+            var selected = new List<OCIChar>(StudioCharacterSelection.GetSelectedCharacters());
+            if (selected.Count == 0)
             {
-                bool any = false;
-                for (int i = 0; i < Slots.Count; i++)
-                {
-                    var s = Slots[i];
-                    if (s.SlotIndex < 0)
-                        continue;
-                    if (StudioCharStateBridge.TrySetAccessoryState(s.SlotIndex, turnOn))
-                        any = true;
-                }
-                if (any)
-                    return true;
-            }
-            else if (entry.SlotIndex >= 0)
-            {
-                if (StudioCharStateBridge.TrySetAccessoryState(entry.SlotIndex, turnOn))
-                    return true;
+                SandboxServices.Log.LogWarning("Accessory state: no character selected.");
+                return false;
             }
 
-            // No UI fallback anymore; rely solely on the stateInfo API
-            return false;
+            bool isAll = string.Equals(entry.DisplayName, SlotNameAllSlots, StringComparison.OrdinalIgnoreCase);
+            if (!isAll && entry.SlotIndex < 0)
+                return false;
+
+            bool any = false;
+            foreach (var oci in selected)
+            {
+                if (oci == null) continue;
+                if (isAll)
+                {
+                    foreach (var s in Slots)
+                    {
+                        if (s.SlotIndex < 0) continue;
+                        if (StudioCharStateBridge.TrySetAccessoryState(oci, s.SlotIndex, turnOn))
+                            any = true;
+                    }
+                }
+                else
+                {
+                    if (StudioCharStateBridge.TrySetAccessoryState(oci, entry.SlotIndex, turnOn))
+                        any = true;
+                }
+            }
+            return any;
         }
 
         private sealed class AccessorySlotEntry

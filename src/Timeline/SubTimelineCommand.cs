@@ -104,6 +104,9 @@ namespace HS2SandboxPlugin
             if (SubTimelineParamCommand.CountAll(this) > 1)
                 return "Only one Param command allowed per subtimeline";
 
+            string? chainErr = ValidateIfChainStructure(SubCommands);
+            if (chainErr != null) return chainErr;
+
             if (vars == null) return null;
 
             // Incremental validation of sub-commands — apply param row first, then simulate in order
@@ -150,6 +153,51 @@ namespace HS2SandboxPlugin
                 cmd.SimulateVariableEffects(store);
             }
         }
+
+        /// <summary>
+        /// Validates the block-if construct(s) in a command list. Supports any number of blocks and arbitrary
+        /// nesting; every 'If' must be balanced by an 'End If', 'Else If' must precede 'Else', and at most one
+        /// 'Else' is allowed per block. Returns an error string (and the offending row index via
+        /// <paramref name="errorIndex"/>), or null when valid (including the no-block case).
+        /// </summary>
+        internal static string? ValidateIfChainStructure(List<TimelineCommand> cmds, out int errorIndex)
+        {
+            errorIndex = -1;
+            // One entry per currently-open If block (innermost last); value tracks whether an 'Else' was seen.
+            var sawElse = new List<bool>();
+            int lastOpenIdx = -1;
+            for (int i = 0; i < cmds.Count; i++)
+            {
+                var c = cmds[i];
+                if (c == null || !c.Enabled) continue;
+                if (c is SubBlockIfCommand)
+                {
+                    sawElse.Add(false);
+                    lastOpenIdx = i;
+                }
+                else if (c is SubBlockElseIfCommand)
+                {
+                    if (sawElse.Count == 0) { errorIndex = i; return "If-block: 'Else If' without a matching 'If'"; }
+                    if (sawElse[sawElse.Count - 1]) { errorIndex = i; return "If-block: 'Else If' must come before 'Else'"; }
+                }
+                else if (c is SubBlockElseCommand)
+                {
+                    if (sawElse.Count == 0) { errorIndex = i; return "If-block: 'Else' without a matching 'If'"; }
+                    if (sawElse[sawElse.Count - 1]) { errorIndex = i; return "If-block: only one 'Else' allowed per 'If'"; }
+                    sawElse[sawElse.Count - 1] = true;
+                }
+                else if (c is SubBlockEndIfCommand)
+                {
+                    if (sawElse.Count == 0) { errorIndex = i; return "If-block: 'End If' without a matching 'If'"; }
+                    sawElse.RemoveAt(sawElse.Count - 1);
+                }
+            }
+            if (sawElse.Count > 0) { errorIndex = lastOpenIdx; return "If-block: 'If' without a matching 'End If'"; }
+            return null;
+        }
+
+        /// <summary>Convenience overload that discards the offending row index.</summary>
+        internal static string? ValidateIfChainStructure(List<TimelineCommand> cmds) => ValidateIfChainStructure(cmds, out _);
 
         public override string SerializePayload()
         {
@@ -206,8 +254,11 @@ namespace HS2SandboxPlugin
                 if (string.IsNullOrEmpty(e.typeId)) continue;
                 try
                 {
-                    var cmd = TimelineCommandFactory.Create(e.typeId);
-                    cmd.DeserializePayload(e.payload ?? "");
+                    string entryTypeId = e.typeId;
+                    string entryPayload = e.payload ?? "";
+                    ActionTimeline.MigrateLegacyCommand(ref entryTypeId, ref entryPayload);
+                    var cmd = TimelineCommandFactory.Create(entryTypeId);
+                    cmd.DeserializePayload(entryPayload);
                     cmd.Enabled = e.enabled;
                     SubCommands.Add(cmd);
                 }

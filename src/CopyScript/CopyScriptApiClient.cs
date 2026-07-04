@@ -372,10 +372,34 @@ namespace HS2SandboxPlugin
             }
         }
 
-        // Copy and rename
+        // Copy and rename. When overwriteExisting is null, no body is sent (GUI conflict dialog).
         public IEnumerator CopyAndRenameAsync(Action<bool> callback)
+            => CopyAndRenameAsync(null, callback);
+
+        public IEnumerator CopyAndRenameAsync(bool? overwriteExisting, Action<bool> callback)
         {
-            using (UnityWebRequest request = UnityWebRequest.Post($"{_baseUrl}/api/copy_rename", ""))
+            string? json = overwriteExisting switch
+            {
+                true => "{\"overwrite_existing\":true}",
+                false => "{\"ignore_existing\":true}",
+                _ => null
+            };
+
+            UnityWebRequest request;
+            if (json != null)
+            {
+                byte[] bodyRaw = Encoding.UTF8.GetBytes(json);
+                request = new UnityWebRequest($"{_baseUrl}/api/copy_rename", "POST");
+                request.uploadHandler = new UploadHandlerRaw(bodyRaw);
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+            }
+            else
+            {
+                request = UnityWebRequest.Post($"{_baseUrl}/api/copy_rename", "");
+            }
+
+            using (request)
             {
                 yield return request.SendWebRequest();
                 if (!request.isNetworkError && !request.isHttpError)

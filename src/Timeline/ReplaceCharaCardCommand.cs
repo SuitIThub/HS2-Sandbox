@@ -17,6 +17,11 @@ namespace HS2SandboxPlugin
         public override string TypeId => "replace_chara_card";
         public override string GetDisplayLabel() => "Replace Chara";
 
+        // After ChangeChara, Studio rebuilds the OCIChar FK bone list a couple of frames later. Hold the
+        // command open a few frames so a following Pose command applies against the rebuilt FK, not the
+        // destroyed bones (which crash the game's ActiveFKGroup with a null guide object).
+        private const int FkRebuildSettleFrames = 12;
+
         private string _cardPath = "";
 
         public override void DrawInlineConfig(InlineDrawContext ctx)
@@ -103,7 +108,8 @@ namespace HS2SandboxPlugin
                 }
             }
 
-            onComplete();
+            // Let Studio's deferred FK bone-list rebuild settle before the next command (e.g. a Pose) runs.
+            TimelineFrameWait.CompleteAfterFrames(ctx, FkRebuildSettleFrames, onComplete);
         }
 
         /// <summary>

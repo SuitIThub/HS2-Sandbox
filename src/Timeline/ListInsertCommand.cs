@@ -12,15 +12,15 @@ namespace HS2SandboxPlugin
     {
         private const char Sep = '\u0001';
 
-        // 0 = insert at index, 1 = append, 2 = prepend
-        private static readonly string[] ModeLabels = { "At index", "Append", "Prepend" };
+        // 0 = insert at index, 1 = append, 2 = prepend, 3 = extend (append contents of another list)
+        private static readonly string[] ModeLabels = { "At index", "Append", "Prepend", "Extend" };
 
         public override string TypeId => "list_insert";
         public override string GetDisplayLabel() => "List Insert";
 
         private string _listName = "";
         private string _value = "";
-        private int _mode; // 0=index, 1=append, 2=prepend
+        private int _mode; // 0=index, 1=append, 2=prepend, 3=extend
         private string _index = "0";
 
         public override void DrawInlineConfig(InlineDrawContext ctx)
@@ -31,7 +31,7 @@ namespace HS2SandboxPlugin
             GUILayout.EndHorizontal();
 
             GUILayout.BeginHorizontal();
-            GUILayout.Label("Value", GUILayout.Width(36));
+            GUILayout.Label(_mode == 3 ? "From" : "Value", GUILayout.Width(36));
             _value = GUILayout.TextField(_value ?? "", GUILayout.MinWidth(80), GUILayout.ExpandWidth(true));
             GUILayout.EndHorizontal();
 
@@ -69,6 +69,15 @@ namespace HS2SandboxPlugin
                 case 2: // prepend
                     list.Insert(0, value);
                     break;
+                case 3: // extend (append contents of another list named by value)
+                    string srcName = value.Trim();
+                    if (string.IsNullOrEmpty(srcName))
+                    {
+                        SandboxServices.Log.LogWarning("ListInsert: extend source list name is empty.");
+                        break;
+                    }
+                    list.AddRange(ctx.Variables.GetList(srcName));
+                    break;
                 default: // at index
                     if (!ctx.Variables.TryResolveIntOperand(_index ?? "0", out int idx))
                     {
@@ -100,6 +109,11 @@ namespace HS2SandboxPlugin
                 case 2:
                     list.Insert(0, value);
                     break;
+                case 3:
+                    string srcName = value.Trim();
+                    if (!string.IsNullOrEmpty(srcName))
+                        list.AddRange(store.GetList(srcName));
+                    break;
                 default:
                     int idx = store.ResolveIntOperand(_index ?? "0");
                     idx = Math.Max(0, Math.Min(idx, list.Count));
@@ -115,6 +129,7 @@ namespace HS2SandboxPlugin
             if (string.IsNullOrWhiteSpace(_listName)) return "List name is empty";
             if (_mode == 0 && vars != null && !string.IsNullOrWhiteSpace(_index) && !vars.IsValidIntOperand(_index))
                 return "Invalid index";
+            if (_mode == 3 && string.IsNullOrWhiteSpace(_value)) return "Source list name is empty";
             return null;
         }
 

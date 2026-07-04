@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Studio;
 using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
     /// <summary>
-    /// Provides a stable mapping from clothing parts to Studio's clothing state API.
-    /// No longer depends on finding UI GameObjects; instead uses fixed indices into MPCharCtrl.stateInfo.
+    /// Provides a stable mapping from clothing parts to Studio's clothing state API. Applies the state directly
+    /// on the currently selected Studio characters (<see cref="OCIChar"/>) — no manipulate panel needs to be open.
     /// </summary>
     public static class ClothingStateCache
     {
@@ -74,6 +75,7 @@ namespace HS2SandboxPlugin
         public static bool PressState(string partKey, int stateIndex)
         {
             if (string.IsNullOrEmpty(partKey)) return false;
+            if (!_fetched) Fetch();
 
             var entry = Parts.FirstOrDefault(p => string.Equals(p.DisplayName, partKey, StringComparison.OrdinalIgnoreCase));
             if (entry == null)
@@ -81,17 +83,28 @@ namespace HS2SandboxPlugin
 
             int clampedState = Mathf.Clamp(stateIndex, 0, entry.StateCount - 1);
 
-            if (string.Equals(entry.DisplayName, PartKeyAllClothing, StringComparison.OrdinalIgnoreCase))
+            var selected = new List<OCIChar>(StudioCharacterSelection.GetSelectedCharacters());
+            if (selected.Count == 0)
             {
-                // 0: On, 1: Half, 2: Off for full outfit
-                return StudioCharStateBridge.TrySetOutfitState(clampedState);
+                SandboxServices.Log.LogWarning("Clothing state: no character selected.");
+                return false;
             }
 
-            if (entry.ClothingTypeIndex < 0)
+            bool isAll = string.Equals(entry.DisplayName, PartKeyAllClothing, StringComparison.OrdinalIgnoreCase);
+            if (!isAll && entry.ClothingTypeIndex < 0)
                 return false;
 
-            // 0: On, 1: Half, 2: Off for 3-state parts; 0: On, 1: Off for 2-state parts
-            return StudioCharStateBridge.TrySetClothingDetailState(entry.ClothingTypeIndex, clampedState);
+            bool any = false;
+            foreach (var oci in selected)
+            {
+                if (oci == null) continue;
+                // 0: On, 1: Half, 2: Off (Off=1 for 2-state parts, already mapped by the caller)
+                bool ok = isAll
+                    ? StudioCharStateBridge.TrySetOutfitState(oci, clampedState)
+                    : StudioCharStateBridge.TrySetClothingDetailState(oci, entry.ClothingTypeIndex, clampedState);
+                if (ok) any = true;
+            }
+            return any;
         }
 
         private sealed class ClothingPartEntry

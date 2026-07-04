@@ -61,11 +61,24 @@ namespace HS2SandboxPlugin
         /// <summary>Variables (string and int) for this timeline run. Fresh instance per run.</summary>
         public TimelineVariableStore Variables { get; } = new TimelineVariableStore();
 
+        /// <summary>Set by the runner; a DisplayCommand calls this to open a live value window for the given variable name.</summary>
+        public Action<string>? OpenDisplay { get; set; }
+
+        /// <summary>Set by the runner; a DisplayCommand in "close" mode calls this to close the value window for the given variable name.</summary>
+        public Action<string>? CloseDisplay { get; set; }
+
         /// <summary>When running a <see cref="SubTimelineCommand"/>, set before child commands run so <see cref="SubTimelineParamCommand"/> can apply parent-row values.</summary>
         public SubTimelineParamRuntime? SubTimelineParamRuntime { get; set; }
 
         /// <summary>Per-variable current index for List commands (variable name -> next index into that list).</summary>
         public Dictionary<string, int> ListIndices { get; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Result of the most recently executed block-if condition (SubBlockIfCommand /
+        /// SubBlockElseIfCommand). Read by the runner immediately after the command executes to route
+        /// the if-block. Transient — overwritten by every condition evaluation.
+        /// </summary>
+        public bool IfChainConditionResult { get; set; }
 
         /// <summary>
         /// Set by a ReturnCommand to exit the current command list.

@@ -93,19 +93,13 @@ namespace HS2SandboxPlugin
 
         public override void Execute(TimelineContext ctx, Action onComplete)
         {
-            if (!ClothingStateCache.IsFetched)
-            {
-                SandboxServices.Log.LogWarning("Clothing state cache not ready. Open the timeline window first so the UI is loaded.");
-                onComplete();
-                return;
-            }
             int stateCount = ClothingStateCache.GetStateCount(_partKey);
             int indexToPress = _stateIndex;
             if (stateCount == 2 && _stateIndex == 2)
                 indexToPress = 1; // Off in 3-state terms = index 1 for 2-state parts
             bool ok = ClothingStateCache.PressState(_partKey, indexToPress);
             if (!ok)
-                SandboxServices.Log.LogWarning($"Clothing state: could not press part '{_partKey}' state {_stateIndex}.");
+                SandboxServices.Log.LogWarning($"Clothing state: could not set part '{_partKey}' state {_stateIndex} (any character selected?).");
             onComplete();
         }
 
