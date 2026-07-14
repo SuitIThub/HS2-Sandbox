@@ -13,7 +13,7 @@ namespace HS2SandboxPlugin
     /// Loads a coordinate / clothing card (.png) from UserData onto the workspace-selected character(s).
     /// Game folders are <c>UserData/coordinate/female</c> and <c>.../male</c> (not "coordinates").
     /// </summary>
-    public class LoadCoordinateCardCommand : TimelineCommand
+    public partial class LoadCoordinateCardCommand : TimelineCommand
     {
         public override string TypeId => "load_coordinate_card";
         public override string GetDisplayLabel() => "Load coord";

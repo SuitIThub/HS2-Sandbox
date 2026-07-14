@@ -39,6 +39,25 @@ namespace HS2SandboxPlugin
             return AnimPhase.None;
         }
 
+        /// <summary>Phase detection that consults a resolved (renamed/translated) name first, then the
+        /// raw catalog name. Lets an English rename/translation classify the phase when the raw
+        /// (e.g. Japanese) name carries no recognizable in/loop/out token.</summary>
+        public static AnimPhase DetectPhase(string? preferredName, string? fallbackName, out string baseName)
+        {
+            AnimPhase phase = DetectPhase(preferredName, out baseName);
+            if (phase != AnimPhase.None)
+                return phase;
+
+            AnimPhase fallbackPhase = DetectPhase(fallbackName, out string fallbackBase);
+            if (fallbackPhase != AnimPhase.None)
+            {
+                baseName = fallbackBase;
+                return fallbackPhase;
+            }
+
+            return AnimPhase.None;
+        }
+
         public static AnimGender DetectGender(string? name, out string baseName)
         {
             baseName = (name ?? string.Empty).Trim();
@@ -126,6 +145,26 @@ namespace HS2SandboxPlugin
             string? extraContext = null)
         {
             AnimGender gender = DetectGenderFromDisplayName(animName);
+            if (gender != AnimGender.Unknown)
+                return gender;
+
+            return DetectGenderFromCatalogContext(catalogPath, extraContext);
+        }
+
+        /// <summary>Gender inference that also considers a resolved (renamed/translated) animation name.
+        /// A Japanese animation renamed to an English label (e.g. "Female Climax") should classify by that
+        /// label; the raw name is still tried as a fallback, then the catalog path / group / category context.</summary>
+        public static AnimGender DetectGenderForItem(
+            string? preferredName,
+            string? fallbackName,
+            string? catalogPath,
+            string? extraContext)
+        {
+            AnimGender gender = DetectGenderFromDisplayName(preferredName);
+            if (gender != AnimGender.Unknown)
+                return gender;
+
+            gender = DetectGenderFromDisplayName(fallbackName);
             if (gender != AnimGender.Unknown)
                 return gender;
 

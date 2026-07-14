@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Applies a pose from the Pose Library via VngePython (posesavestate).
     /// </summary>
-    public class PoseLibraryCommand : TimelineCommand
+    public partial class PoseLibraryCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
 

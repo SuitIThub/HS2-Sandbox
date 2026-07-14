@@ -184,5 +184,13 @@ namespace HS2SandboxPlugin
             if (p.Length >= 3) Right = p[2] ?? "";
             if (p.Length >= 4) Negate = p[3] == "1";
         }
+
+        public void AppendEditFields(CommandEditBuilder b)
+        {
+            b.Toggle("negate", "Not", () => Negate, v => Negate = v);
+            b.Text("left", "Left", () => Left ?? "", v => Left = v);
+            b.Cycle("operator", "Op", OperatorSymbols, () => OperatorIndex, i => OperatorIndex = i);
+            b.Text("right", "Right", () => Right ?? "", v => Right = v);
+        }
     }
 }

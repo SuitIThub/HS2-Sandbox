@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// The target type is inferred from the variable: int, bool, or string (default). Raw strings
     /// parse to int/bool with the same rules as scalar conversion. Dictionary name and key support interpolation.
     /// </summary>
-    public class DictGetCommand : TimelineCommand
+    public partial class DictGetCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

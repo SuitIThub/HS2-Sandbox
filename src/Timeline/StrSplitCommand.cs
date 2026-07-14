@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// Source and separator both support variable interpolation (e.g. <c>{myVar}</c>). When the separator is
     /// empty, the whole source becomes a single list element.
     /// </summary>
-    public class StrSplitCommand : TimelineCommand
+    public partial class StrSplitCommand : TimelineCommand
     {
         private const char Sep = (char)1;
 

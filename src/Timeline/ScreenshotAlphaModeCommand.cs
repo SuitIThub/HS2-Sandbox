@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Calls the Screenshot plugin <c>SetCaptureAlphaModeByName</c> (transparency mode for rendered screenshots).
     /// </summary>
-    public class ScreenshotAlphaModeCommand : TimelineCommand
+    public partial class ScreenshotAlphaModeCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

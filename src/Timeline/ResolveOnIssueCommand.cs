@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// If not 0, shows a Resolve button in the timeline list; when the user clicks it,
     /// simulates a click at (0,0) to release focus and continues.
     /// </summary>
-    public class ResolveOnIssueCommand : TimelineCommand
+    public partial class ResolveOnIssueCommand : TimelineCommand
     {
         public override string TypeId => "resolve_on_issue";
 

@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// Visual separator: draws a long line and optional label text. Does nothing when executed.
     /// Has a tiny button to toggle a text field for renaming/organization. Row background is pitch black.
     /// </summary>
-    public class LabelCommand : TimelineCommand
+    public partial class LabelCommand : TimelineCommand
     {
         public override string TypeId => "label";
 

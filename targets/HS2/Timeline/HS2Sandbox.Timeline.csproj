@@ -18,10 +18,39 @@
       <LogicalName>$(AssemblyName).timeline-icon.png</LogicalName>
       <Link>timeline-icon.png</Link>
     </EmbeddedResource>
+    <EmbeddedResource Include="$(AssetsRoot)timeline-web\index.html">
+      <LogicalName>$(AssemblyName).timeline-web.index.html</LogicalName>
+      <Link>timeline-web\index.html</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(AssetsRoot)timeline-web\app.css">
+      <LogicalName>$(AssemblyName).timeline-web.app.css</LogicalName>
+      <Link>timeline-web\app.css</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(AssetsRoot)timeline-web\app.js">
+      <LogicalName>$(AssemblyName).timeline-web.app.js</LogicalName>
+      <Link>timeline-web\app.js</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(AssetsRoot)timeline-web\sw.js">
+      <LogicalName>$(AssemblyName).timeline-web.sw.js</LogicalName>
+      <Link>timeline-web\sw.js</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(AssetsRoot)timeline-web\manifest.webmanifest">
+      <LogicalName>$(AssemblyName).timeline-web.manifest.webmanifest</LogicalName>
+      <Link>timeline-web\manifest.webmanifest</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(AssetsRoot)timeline-web\icon-192.png">
+      <LogicalName>$(AssemblyName).timeline-web.icon-192.png</LogicalName>
+      <Link>timeline-web\icon-192.png</Link>
+    </EmbeddedResource>
+    <EmbeddedResource Include="$(AssetsRoot)timeline-web\icon-512.png">
+      <LogicalName>$(AssemblyName).timeline-web.icon-512.png</LogicalName>
+      <Link>timeline-web\icon-512.png</Link>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="IronPython" Version="3.4.2" />
+    <PackageReference Include="Portable.BouncyCastle" Version="1.9.0" />
     <PackageReference Include="System.Memory" Version="4.6.3" />
   </ItemGroup>
 </Project>

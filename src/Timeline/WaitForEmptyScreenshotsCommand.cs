@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// Waits until the tracking API returns no screenshots: GET /api/tracking?count=1 every second
     /// until returned_count is 0, then completes.
     /// </summary>
-    public class WaitForEmptyScreenshotsCommand : TimelineCommand
+    public partial class WaitForEmptyScreenshotsCommand : TimelineCommand
     {
         public override string TypeId => "wait_empty_screenshots";
         private const float PollIntervalSeconds = 1f;

@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// Sets a clothing part's state (On / Half / Off) by pressing the corresponding Studio UI button.
     /// Uses cached parent GameObjects fetched when the timeline window is first opened.
     /// </summary>
-    public class ClothingStateCommand : TimelineCommand
+    public partial class ClothingStateCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
 
@@ -139,6 +139,29 @@ namespace HS2SandboxPlugin
                 if (p[1].Length == 1 && int.TryParse(p[1], out int idx))
                     _stateIndex = Math.Max(0, Math.Min(2, idx));
             }
+        }
+
+        public override void AppendEditFields(CommandEditBuilder b)
+        {
+            var partNames = ClothingStateCache.GetPartNames();
+            int count = partNames?.Count ?? 0;
+            var opts = new string[Math.Max(1, count)];
+            if (count > 0)
+            {
+                for (int i = 0; i < count; i++) opts[i] = partNames![i];
+            }
+            else opts[0] = _partKey;
+            b.Dropdown("part", "Part", opts, () =>
+            {
+                for (int i = 0; i < opts.Length; i++)
+                    if (string.Equals(opts[i], _partKey, StringComparison.OrdinalIgnoreCase))
+                        return i;
+                return 0;
+            }, i =>
+            {
+                if (i >= 0 && i < opts.Length) _partKey = opts[i];
+            });
+            b.Cycle("state", "State", StateLabels, () => _stateIndex, i => _stateIndex = i);
         }
     }
 }

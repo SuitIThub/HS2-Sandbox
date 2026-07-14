@@ -11,7 +11,7 @@ namespace HS2SandboxPlugin
     /// when both sides are valid int operands, otherwise string.
     /// (Keeps the legacy "if" type id for backwards compatibility with existing saved timelines.)
     /// </summary>
-    public class WhileCommand : TimelineCommand
+    public partial class WhileCommand : TimelineCommand
     {
         private const char PayloadSeparator = (char)1;
 

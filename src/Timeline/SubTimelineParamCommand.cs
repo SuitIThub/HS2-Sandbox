@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// Declares a single subtimeline parameter: variable name and type. Only valid inside a subtimeline, at most once.
     /// Values are supplied from the parent <see cref="SubTimelineCommand"/> row and applied when this command runs.
     /// </summary>
-    public class SubTimelineParamCommand : TimelineCommand
+    public partial class SubTimelineParamCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
         private static readonly string[] KindLabels = { "str", "int", "bool", "list", "dict" };

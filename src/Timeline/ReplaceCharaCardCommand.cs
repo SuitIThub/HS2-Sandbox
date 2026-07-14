@@ -12,7 +12,7 @@ namespace HS2SandboxPlugin
     /// Replaces workspace-selected characters with a character card (.png) from UserData storage.
     /// Path is interpolated; may be absolute or relative to the game UserData folder.
     /// </summary>
-    public class ReplaceCharaCardCommand : TimelineCommand
+    public partial class ReplaceCharaCardCommand : TimelineCommand
     {
         public override string TypeId => "replace_chara_card";
         public override string GetDisplayLabel() => "Replace Chara";

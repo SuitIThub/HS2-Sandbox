@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Calls the Screenshot plugin <c>SetScreenshotSaveRelativePath</c> (folder under game root; persists to config).
     /// </summary>
-    public class ScreenshotSavePathCommand : TimelineCommand
+    public partial class ScreenshotSavePathCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

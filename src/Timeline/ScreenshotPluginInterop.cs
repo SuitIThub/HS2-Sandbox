@@ -26,6 +26,97 @@ namespace HS2SandboxPlugin
         private static MethodInfo? _setAlphaMode;
         private static MethodInfo? _tryConsumeLastCompletedScreenshot;
         private static PropertyInfo? _screenshotSaveRelativePathEntryProp;
+        private static object? _cachedManagerInstance;
+
+        public static bool TryGetManagerInstance(out object? instance)
+        {
+            instance = GetOrRefreshManagerInstance();
+            return instance != null;
+        }
+
+        /// <summary>Starts <c>TakeRenderScreenshot(false)</c> when the manager instance is present and enabled.</summary>
+        public static bool TryTriggerTakeRenderScreenshot(out IEnumerator? routine)
+        {
+            routine = null;
+            object? instance = GetOrRefreshManagerInstance();
+            if (instance == null) return false;
+
+            if (instance is MonoBehaviour behaviour)
+            {
+                if (!behaviour.isActiveAndEnabled)
+                {
+                    SandboxServices.Log.LogWarning("Screenshot: ScreenshotManager is not active/enabled.");
+                    return false;
+                }
+            }
+
+            EnsureResolved();
+            if (_takeRenderScreenshotMethod == null) return false;
+            try
+            {
+                object? enumerator = _takeRenderScreenshotMethod.Invoke(instance, new object?[] { false });
+                routine = enumerator as IEnumerator;
+                return routine != null;
+            }
+            catch (Exception ex)
+            {
+                SandboxServices.Log.LogWarning($"Screenshot: TakeRenderScreenshot invoke failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>Best-effort reflection for in-flight capture flags on the manager instance.</summary>
+        public static bool TryIsCaptureInProgress()
+        {
+            object? instance = GetOrRefreshManagerInstance();
+            if (instance == null) return false;
+            try
+            {
+                const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+                foreach (var field in instance.GetType().GetFields(flags))
+                {
+                    if (field.FieldType != typeof(bool)) continue;
+                    string n = field.Name;
+                    if (n.IndexOf("capture", StringComparison.OrdinalIgnoreCase) < 0
+                        && n.IndexOf("screenshot", StringComparison.OrdinalIgnoreCase) < 0
+                        && n.IndexOf("render", StringComparison.OrdinalIgnoreCase) < 0
+                        && n.IndexOf("busy", StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                    if (field.GetValue(instance) is true) return true;
+                }
+                foreach (var prop in instance.GetType().GetProperties(flags))
+                {
+                    if (prop.PropertyType != typeof(bool) || !prop.CanRead) continue;
+                    string n = prop.Name;
+                    if (n.IndexOf("capture", StringComparison.OrdinalIgnoreCase) < 0
+                        && n.IndexOf("screenshot", StringComparison.OrdinalIgnoreCase) < 0
+                        && n.IndexOf("render", StringComparison.OrdinalIgnoreCase) < 0
+                        && n.IndexOf("busy", StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
+                    if (prop.GetValue(instance) is true) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static object? GetOrRefreshManagerInstance()
+        {
+            EnsureResolved();
+            if (_cachedManagerInstance is UnityEngine.Object unityObj && unityObj == null)
+                _cachedManagerInstance = null;
+            if (_cachedManagerInstance != null) return _cachedManagerInstance;
+            if (_findObjectOfTypeMethod == null || _managerType == null) return null;
+            try
+            {
+                _cachedManagerInstance = _findObjectOfTypeMethod.Invoke(null, new object?[] { _managerType });
+            }
+            catch
+            {
+                _cachedManagerInstance = null;
+            }
+            return _cachedManagerInstance;
+        }
 
         private static void EnsureResolved()
         {
@@ -236,20 +327,7 @@ namespace HS2SandboxPlugin
         /// <summary>Returns an enumerator for TakeRenderScreenshot(in3D: false), or null if the instance or API is missing.</summary>
         public static IEnumerator? TryCreateTakeRenderScreenshotRoutine()
         {
-            EnsureResolved();
-            if (_takeRenderScreenshotMethod == null || _managerType == null || _findObjectOfTypeMethod == null)
-                return null;
-            try
-            {
-                object? instance = _findObjectOfTypeMethod.Invoke(null, new object?[] { _managerType });
-                if (instance == null) return null;
-                object? enumerator = _takeRenderScreenshotMethod.Invoke(instance, new object?[] { false });
-                return enumerator as IEnumerator;
-            }
-            catch
-            {
-                return null;
-            }
+            return TryTriggerTakeRenderScreenshot(out IEnumerator? routine) ? routine : null;
         }
     }
 }

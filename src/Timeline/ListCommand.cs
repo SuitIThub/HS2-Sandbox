@@ -10,7 +10,7 @@ namespace HS2SandboxPlugin
     /// list variable in place. The legacy "list_insert" and "list_remove" commands are folded in here as the
     /// insert and remove modes (migrated automatically on load).
     /// </summary>
-    public class ListCommand : TimelineCommand
+    public partial class ListCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
         private const char ValuesSeparator = '\u0002';

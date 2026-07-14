@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// is a no-op. "close" mode: closes the window for that variable. All windows also close when the timeline ends.
     /// Routing/UI is handled by the runner via <see cref="TimelineContext.OpenDisplay"/> / <see cref="TimelineContext.CloseDisplay"/>.
     /// </summary>
-    public class DisplayCommand : TimelineCommand
+    public partial class DisplayCommand : TimelineCommand
     {
         private const char PayloadSeparator = (char)1;
 
@@ -77,6 +77,12 @@ namespace HS2SandboxPlugin
             _variableName = payload.Substring(0, sep);
             string modePart = payload.Substring(sep + 1);
             if (int.TryParse(modePart, out int m) && m >= 0 && m < ModeLabels.Length) _modeIndex = m;
+        }
+
+        public override void AppendEditFields(CommandEditBuilder b)
+        {
+            b.Text("variableName", "Variable", () => _variableName ?? "", v => _variableName = v);
+            b.Cycle("mode", "Mode", ModeLabels, () => _modeIndex, i => _modeIndex = i);
         }
     }
 }

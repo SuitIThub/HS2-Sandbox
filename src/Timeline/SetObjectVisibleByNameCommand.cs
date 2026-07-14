@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// then calls <see cref="TreeNodeObject.SetVisible"/>. The visible argument resolves like a bool
     /// operand (literals, variables, <c>[interpolation]</c>).
     /// </summary>
-    public class SetObjectVisibleByNameCommand : TimelineCommand
+    public partial class SetObjectVisibleByNameCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

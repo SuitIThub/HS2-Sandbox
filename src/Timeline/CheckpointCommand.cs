@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
-    public class CheckpointCommand : TimelineCommand
+    public partial class CheckpointCommand : TimelineCommand
     {
         public override string TypeId => "checkpoint";
         private string _name = "Checkpoint";

@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// when reached as fall-through from a taken block above, the runner treats it as the block
     /// terminator and routes to the matching End If. Any number allowed per block.
     /// </summary>
-    public class SubBlockElseIfCommand : TimelineCommand
+    public partial class SubBlockElseIfCommand : TimelineCommand
     {
         public override string TypeId => "sub_elseif";
 

@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// the condition and stores the result in <see cref="TimelineContext.IfChainConditionResult"/>.
     /// Blocks may be repeated and nested; each If must be closed by a matching End If.
     /// </summary>
-    public class SubBlockIfCommand : TimelineCommand
+    public partial class SubBlockIfCommand : TimelineCommand
     {
         public override string TypeId => "sub_if";
 

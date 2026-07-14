@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Plays a short notification-style sound (two-tone chime) when executed. Generated at runtime.
     /// </summary>
-    public class SoundCommand : TimelineCommand
+    public partial class SoundCommand : TimelineCommand
     {
         public override string TypeId => "sound";
 

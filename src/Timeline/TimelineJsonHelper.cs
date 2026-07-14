@@ -32,6 +32,70 @@ namespace HS2SandboxPlugin
             return sb.ToString();
         }
 
+        /// <summary>Reads a JSON object string property, unescaping <c>\n</c>, <c>\t</c>, etc.</summary>
+        public static string? TryReadJsonStringProperty(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return null;
+            string search = "\"" + key + "\"";
+            int i = json.IndexOf(search, StringComparison.Ordinal);
+            if (i < 0) return null;
+            int colon = json.IndexOf(':', i + search.Length);
+            if (colon < 0) return null;
+            int p = colon + 1;
+            while (p < json.Length && char.IsWhiteSpace(json[p])) p++;
+            if (p >= json.Length || json[p] != '"') return null;
+            return TryParseJsonQuotedString(json, p, out string? value, out _) ? value : null;
+        }
+
+        /// <summary>Parses a JSON string literal starting at the opening <c>"</c>.</summary>
+        public static bool TryParseJsonQuotedString(string json, int openQuoteIndex, out string? value, out int indexAfterClose)
+        {
+            value = null;
+            indexAfterClose = openQuoteIndex;
+            if (openQuoteIndex < 0 || openQuoteIndex >= json.Length || json[openQuoteIndex] != '"')
+                return false;
+
+            var sb = new StringBuilder();
+            int i = openQuoteIndex + 1;
+            while (i < json.Length)
+            {
+                char c = json[i];
+                if (c == '"')
+                {
+                    indexAfterClose = i + 1;
+                    value = sb.ToString();
+                    return true;
+                }
+                if (c == '\\' && i + 1 < json.Length)
+                {
+                    char esc = json[i + 1];
+                    switch (esc)
+                    {
+                        case '"': sb.Append('"'); i += 2; continue;
+                        case '\\': sb.Append('\\'); i += 2; continue;
+                        case '/': sb.Append('/'); i += 2; continue;
+                        case 'b': sb.Append('\b'); i += 2; continue;
+                        case 'f': sb.Append('\f'); i += 2; continue;
+                        case 'n': sb.Append('\n'); i += 2; continue;
+                        case 'r': sb.Append('\r'); i += 2; continue;
+                        case 't': sb.Append('\t'); i += 2; continue;
+                        case 'u':
+                            if (i + 5 < json.Length
+                                && int.TryParse(json.Substring(i + 2, 4), System.Globalization.NumberStyles.HexNumber, null, out int code))
+                            {
+                                sb.Append((char)code);
+                                i += 6;
+                                continue;
+                            }
+                            break;
+                    }
+                }
+                sb.Append(c);
+                i++;
+            }
+            return false;
+        }
+
         /// <summary>Appends a JSON array of saved timeline entries (same shape as root <c>entries</c>).</summary>
         public static void AppendSavedEntriesArray(StringBuilder sb, SavedTimelineEntry[] entries)
         {

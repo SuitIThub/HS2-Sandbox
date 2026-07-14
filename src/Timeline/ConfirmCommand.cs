@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Waits until the user presses a Confirm button in the timeline list, then optionally clicks (0,0) to release focus and continues.
     /// </summary>
-    public class ConfirmCommand : TimelineCommand
+    public partial class ConfirmCommand : TimelineCommand
     {
         private bool _refocus = true;
 

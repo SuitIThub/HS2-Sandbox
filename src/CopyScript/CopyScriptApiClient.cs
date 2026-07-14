@@ -372,6 +372,60 @@ namespace HS2SandboxPlugin
             }
         }
 
+        public IEnumerator AddTrackedFilesAsync(string absolutePath, Action<bool> callback)
+            => AddTrackedFilesAsync(new[] { absolutePath }, callback);
+
+        public IEnumerator AddTrackedFilesAsync(string[] absolutePaths, Action<bool> callback)
+        {
+            string json = BuildTrackingPathsJson(absolutePaths);
+            yield return SendTrackingFilesMutation("POST", json, callback);
+        }
+
+        public IEnumerator RemoveTrackedFilesAsync(string absolutePath, Action<bool> callback)
+            => RemoveTrackedFilesAsync(new[] { absolutePath }, callback);
+
+        public IEnumerator RemoveTrackedFilesAsync(string[] absolutePaths, Action<bool> callback)
+        {
+            string json = BuildTrackingPathsJson(absolutePaths);
+            yield return SendTrackingFilesMutation("DELETE", json, callback);
+        }
+
+        private static string BuildTrackingPathsJson(string[] absolutePaths)
+        {
+            var sb = new StringBuilder();
+            sb.Append("{\"paths\":[");
+            for (int i = 0; i < absolutePaths.Length; i++)
+            {
+                if (i > 0) sb.Append(',');
+                sb.Append('"').Append(TimelineJsonHelper.EscapeJsonString(absolutePaths[i] ?? "")).Append('"');
+            }
+            sb.Append("]}");
+            return sb.ToString();
+        }
+
+        private IEnumerator SendTrackingFilesMutation(string method, string json, Action<bool> callback)
+        {
+            using (UnityWebRequest request = new UnityWebRequest($"{_baseUrl}/api/tracking/files", method))
+            {
+                byte[] bodyRaw = Encoding.UTF8.GetBytes(json);
+                request.uploadHandler = new UploadHandlerRaw(bodyRaw);
+                request.downloadHandler = new DownloadHandlerBuffer();
+                request.SetRequestHeader("Content-Type", "application/json");
+                yield return request.SendWebRequest();
+                if (!request.isNetworkError && !request.isHttpError)
+                {
+                    string responseText = request.downloadHandler?.text ?? "{}";
+                    var result = JsonUtility.FromJson<ApiResponse>(responseText);
+                    callback(result != null && result.success);
+                }
+                else
+                {
+                    SandboxServices.Log.LogError($"Tracking files {method} failed: {request.error}");
+                    callback(false);
+                }
+            }
+        }
+
         // Copy and rename. When overwriteExisting is null, no body is sent (GUI conflict dialog).
         public IEnumerator CopyAndRenameAsync(Action<bool> callback)
             => CopyAndRenameAsync(null, callback);

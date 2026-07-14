@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Moves the cursor to a recorded screen position (no click).
     /// </summary>
-    public class MoveMouseCommand : TimelineCommand
+    public partial class MoveMouseCommand : TimelineCommand
     {
         public override string TypeId => "move_mouse";
         private int _screenX;

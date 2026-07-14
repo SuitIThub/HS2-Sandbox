@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
-    public class JumpToCheckpointCommand : TimelineCommand
+    public partial class JumpToCheckpointCommand : TimelineCommand
     {
         public override string TypeId => "jump";
         private string _checkpointName = "";

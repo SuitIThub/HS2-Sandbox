@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// The default branch of an if-block. Taken when no preceding If/Else If matched.
     /// Has no condition; the runner performs all routing. At most one per if-block.
     /// </summary>
-    public class SubBlockElseCommand : TimelineCommand
+    public partial class SubBlockElseCommand : TimelineCommand
     {
         public override string TypeId => "sub_else";
 

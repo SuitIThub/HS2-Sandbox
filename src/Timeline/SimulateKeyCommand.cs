@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
-    public class SimulateKeyCommand : TimelineCommand
+    public partial class SimulateKeyCommand : TimelineCommand
     {
         public override string TypeId => "simulate_key";
         private string _keyCombo = "";

@@ -10,7 +10,7 @@ namespace HS2SandboxPlugin
     /// each time the command executes, then fires onValueChanged.Invoke(index).
     /// Falls back to index 0 when the name is not found.
     /// </summary>
-    public class SetCameraByNameCommand : TimelineCommand
+    public partial class SetCameraByNameCommand : TimelineCommand
     {
         private const string DropdownPath = "StudioScene/Canvas System Menu/02_Camera/Image Camera Setting/Dropdown";
         private const int DropdownComponentIndex = 3;

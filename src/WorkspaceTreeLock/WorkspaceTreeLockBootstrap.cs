@@ -15,6 +15,9 @@ namespace HS2SandboxPlugin.WorkspaceTreeLock
             WorkspaceTreeLockHarmony.Install();
             host.AddComponent<WorkspaceTreeLockInput>();
             WorkspaceTreeLockRestorer.EnsureInstance(host);
+
+            WorkspaceTreeLockWindowPosition.EnsureConfig();
+            host.AddComponent<WorkspaceTreeLockWindowPosition>();
         }
     }
 }

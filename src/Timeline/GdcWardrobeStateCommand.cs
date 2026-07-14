@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// The GDC window must be open in Studio. Use the "Dump" button (edit-time) to log the window hierarchy
     /// to the BepInEx console for diagnosing the toggle targeting.
     /// </summary>
-    public class GdcWardrobeStateCommand : TimelineCommand
+    public partial class GdcWardrobeStateCommand : TimelineCommand
     {
         private static readonly string[] StateLabels = { "On", "Off" };
 

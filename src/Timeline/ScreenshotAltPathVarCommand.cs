@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// Stores a relative screenshot folder path in the timeline variable <see cref="ScreenshotPluginInterop.AltPathVariable.Name"/>,
     /// used when the Screenshot command runs with Alt path enabled.
     /// </summary>
-    public class ScreenshotAltPathVarCommand : TimelineCommand
+    public partial class ScreenshotAltPathVarCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

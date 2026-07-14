@@ -40,9 +40,6 @@ namespace HS2SandboxPlugin
         /// </summary>
         public int? PendingSubEntry { get; set; }
 
-        /// <summary>Last screenshot original_name from API; persists for the whole timeline run. Used by Wait for screenshot.</summary>
-        public string LastScreenshotName { get; set; } = "";
-
         /// <summary>Per-checkpoint loop count: how many times we've jumped to that checkpoint via a Loop command this run.</summary>
         public Dictionary<string, int> LoopCounts { get; } = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
@@ -57,6 +54,9 @@ namespace HS2SandboxPlugin
 
         /// <summary>When set by <see cref="ScreenshotCommand"/> while waiting for plugin disk completion, the UI shows Continue; when clicked, execution proceeds without that confirmation.</summary>
         public Action? PendingScreenshotAdvanceCallback { get; set; }
+
+        /// <summary>When set by the timeline runner, long-running commands can abort when the user stops the run.</summary>
+        public Func<bool>? IsStopRequested { get; set; }
 
         /// <summary>Variables (string and int) for this timeline run. Fresh instance per run.</summary>
         public TimelineVariableStore Variables { get; } = new TimelineVariableStore();

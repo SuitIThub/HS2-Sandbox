@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Sets a scalar variable (string, int, or bool). Type id <c>set</c> supports a kind selector; legacy <c>set_string</c> / <c>set_integer</c> load old timelines.
     /// </summary>
-    public class SetVariableCommand : TimelineCommand
+    public partial class SetVariableCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
 
@@ -173,16 +173,28 @@ namespace HS2SandboxPlugin
                 _value = p[1] ?? "";
             }
         }
+
+        public override void AppendEditFields(CommandEditBuilder b)
+        {
+            b.Text("variableName", "Variable", () => _variableName ?? "", v => _variableName = v);
+            if (_legacyKind == null)
+                b.Cycle("kind", "Kind", KindLabels, () => _kindIndex, i =>
+                {
+                    _kindIndex = i;
+                    _kind = (VariableScalarKind)i;
+                });
+            b.Text("value", "Value", () => _value ?? "", v => _value = v);
+        }
     }
 
     /// <summary>Legacy type id for older saves.</summary>
-    public class SetStringCommand : SetVariableCommand
+    public partial class SetStringCommand : SetVariableCommand
     {
         public SetStringCommand() : base("set_string", VariableScalarKind.String) { }
     }
 
     /// <summary>Legacy type id for older saves.</summary>
-    public class SetIntegerCommand : SetVariableCommand
+    public partial class SetIntegerCommand : SetVariableCommand
     {
         public SetIntegerCommand() : base("set_integer", VariableScalarKind.Int) { }
     }

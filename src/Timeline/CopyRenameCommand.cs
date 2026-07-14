@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Calls Copy Script API to trigger copy and rename (POST /api/copy_rename).
     /// </summary>
-    public class CopyRenameCommand : TimelineCommand
+    public partial class CopyRenameCommand : TimelineCommand
     {
         private bool _overwriteExisting;
 

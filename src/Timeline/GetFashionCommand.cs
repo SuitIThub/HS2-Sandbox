@@ -10,7 +10,7 @@ namespace HS2SandboxPlugin
     /// Calls FashionLineController.GetOutfitNames() from the Fashion Line plugin (prolo.fashionline)
     /// and stores the returned list in a list variable.
     /// </summary>
-    public class GetFashionCommand : TimelineCommand
+    public partial class GetFashionCommand : TimelineCommand
     {
         private const string ControllerTypeName = "FashionLineController";
         private const string MethodName = "GetOutfitNames";

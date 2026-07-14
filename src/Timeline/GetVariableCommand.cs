@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Copies a scalar variable (string, int, or bool — same precedence as interpolation) into a target variable with optional type conversion.
     /// </summary>
-    public class GetVariableCommand : TimelineCommand
+    public partial class GetVariableCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

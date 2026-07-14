@@ -17,7 +17,6 @@ namespace HS2SandboxPlugin
                 "scroll" => new ScrollCommand(),
                 "pause" => new PauseCommand(),
                 "sound" => new SoundCommand(),
-                "wait_screenshot" => new WaitForScreenshotCommand(),
                 "wait_empty_screenshots" => new WaitForEmptyScreenshotsCommand(),
                 "checkpoint" => new CheckpointCommand(),
                 "jump" => new JumpToCheckpointCommand(),

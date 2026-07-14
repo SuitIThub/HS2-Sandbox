@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Exits the current subtimeline and returns to the parent, or stops the run if at root.
     /// </summary>
-    public class ReturnCommand : TimelineCommand
+    public partial class ReturnCommand : TimelineCommand
     {
         public override string TypeId => "return";
         public override string GetDisplayLabel() => "Return";

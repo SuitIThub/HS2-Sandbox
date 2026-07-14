@@ -31,9 +31,16 @@ Harmony ID: `com.hs2.sandbox.workspacetreelock`
 
 Pin deep workspace items (characters, items, cameras) you need to reach often so collapsing the tree does not hide them.
 
+## Window position persistence
+
+The Studio **workspace window** position is remembered across sessions. Drag the window where you want it; the module saves its `anchoredPosition` and restores it automatically the next time Studio opens, so you no longer have to re-position it every launch.
+
+- Saved under config section `Workspace Window` → `Position` (as `"x,y"`).
+- Managed automatically; only edit the value by hand if the window ends up off-screen (e.g. after a resolution change).
+
 ## Configuration
 
-No user config beyond standard BepInEx plugin entry. Middle-click is not rebindable.
+No user config beyond standard BepInEx plugin entry. Middle-click is not rebindable. The workspace window position is stored automatically (see above).
 
 ## Troubleshooting
 

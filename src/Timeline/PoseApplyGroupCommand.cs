@@ -13,7 +13,7 @@ namespace HS2SandboxPlugin
     /// list edited directly in the command. Names are resolved to scene characters and handed to the Pose
     /// Browser, which applies the priority list in all cases. The group path is interpolatable.
     /// </summary>
-    public class PoseApplyGroupCommand : TimelineCommand
+    public partial class PoseApplyGroupCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
         private const char ValuesSeparator = '\u0002';

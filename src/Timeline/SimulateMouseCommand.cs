@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
-    public class SimulateMouseCommand : TimelineCommand
+    public partial class SimulateMouseCommand : TimelineCommand
     {
         /// <summary>Delay in seconds between moving the cursor and performing the click (avoids click firing before move is applied).</summary>
         private const float MoveToClickDelaySeconds = 0.05f;

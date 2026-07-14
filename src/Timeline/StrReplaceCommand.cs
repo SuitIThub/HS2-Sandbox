@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// Variable name, find pattern, and replacement all support variable interpolation.
     /// Supports replacing the first occurrence only or all occurrences.
     /// </summary>
-    public class StrReplaceCommand : TimelineCommand
+    public partial class StrReplaceCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

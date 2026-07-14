@@ -154,14 +154,33 @@ namespace HS2SandboxPlugin
         {
             EnsureTree();
             var reference = new AnimCatalogRef(item.Group, item.Category, item.No);
+
+            // Raw context captured at tree-build time (gendered category name, else group name).
             if (_contextNameByRef.TryGetValue(reference, out string context) &&
                 AnimGroupHeuristics.DetectGenderFromContext(context) != AnimGender.Unknown)
             {
                 return context;
             }
-            if (_groupNameByRef.TryGetValue(reference, out string groupName))
-                return groupName;
-            return _catalog.GetGroupName(item.Group);
+
+            // A user rename or auto-translation can carry the gender the raw (e.g. Japanese) name lacks.
+            // Prefer a resolved category name, then a resolved group name, when either is gender-detectable.
+            string rawCategory = _categoryNameByRef.TryGetValue(reference, out string catName)
+                ? catName
+                : _catalog.GetCategoryName(item.Group, item.Category);
+            string resolvedCategory = StudioAutoTranslation.Resolve(
+                ResolveCategoryDisplayName(item.Group, item.Category, rawCategory));
+            if (AnimGroupHeuristics.DetectGenderFromContext(resolvedCategory) != AnimGender.Unknown)
+                return resolvedCategory;
+
+            string rawGroup = _groupNameByRef.TryGetValue(reference, out string groupName)
+                ? groupName
+                : _catalog.GetGroupName(item.Group);
+            string resolvedGroup = StudioAutoTranslation.Resolve(
+                ResolveGroupDisplayName(item.Group, rawGroup));
+            if (AnimGroupHeuristics.DetectGenderFromContext(resolvedGroup) != AnimGender.Unknown)
+                return resolvedGroup;
+
+            return rawGroup;
         }
 
         public string GetCategoryName(AnimGridItem item)

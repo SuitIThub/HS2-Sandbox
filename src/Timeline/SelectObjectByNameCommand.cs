@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// <see cref="StudioObjectTreeResolution"/> (same scroll content as other object-list commands).
     /// Mode Select: OnDeselect then OnClickSelect. Mode Deselect: OnDeselect. Mode Toggle: OnClickSelect only.
     /// </summary>
-    public class SelectObjectByNameCommand : TimelineCommand
+    public partial class SelectObjectByNameCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

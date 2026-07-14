@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Vnge scene navigation: next (within scene). Calls VngePython.SceneNext().
     /// </summary>
-    public class VngeSceneNextCommand : TimelineCommand
+    public partial class VngeSceneNextCommand : TimelineCommand
     {
         public override string TypeId => "vnge_scene_next";
         public override string GetDisplayLabel() => "Scene Next";

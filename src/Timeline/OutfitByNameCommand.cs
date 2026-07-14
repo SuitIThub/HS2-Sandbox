@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// Sets an outfit by name by calling FashionLineController.WearFashionByName(name, isFile, reload)
     /// from the Fashion Line plugin (prolo.fashionline).
     /// </summary>
-    public class OutfitByNameCommand : TimelineCommand
+    public partial class OutfitByNameCommand : TimelineCommand
     {
         private const string ControllerTypeName = "FashionLineController";
         private const string MethodName = "WearFashionByNameForActiveCharacters";

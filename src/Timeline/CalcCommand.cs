@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// Performs an arithmetic operation on two operands (variable or literal) and stores the result in a variable.
     /// Operands can be an integer variable name or a number. Result variable is created if it does not exist.
     /// </summary>
-    public class CalcCommand : TimelineCommand
+    public partial class CalcCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
 

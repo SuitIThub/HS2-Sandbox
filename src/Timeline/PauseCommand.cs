@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
-    public class PauseCommand : TimelineCommand
+    public partial class PauseCommand : TimelineCommand
     {
         public override string TypeId => "pause";
         private int _milliseconds = 500;
@@ -65,6 +65,15 @@ namespace HS2SandboxPlugin
             if (vars != null && !vars.IsValidIntOperand(_millisecondsText))
                 return "Invalid milliseconds value";
             return null;
+        }
+
+        public override void AppendEditFields(CommandEditBuilder b)
+        {
+            b.Text("milliseconds", "ms", () => _millisecondsText ?? "", v =>
+            {
+                _millisecondsText = v ?? "";
+                if (int.TryParse(_millisecondsText, out int ms) && ms >= 0) _milliseconds = ms;
+            });
         }
     }
 }

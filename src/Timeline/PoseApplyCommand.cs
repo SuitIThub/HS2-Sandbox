@@ -11,7 +11,7 @@ namespace HS2SandboxPlugin
     /// (interpolatable) and applies the pose to that character only. The path field is interpolatable.
     /// Use the "Copy path" button in the Pose Browser to obtain a pose's path.
     /// </summary>
-    public class PoseApplyCommand : TimelineCommand
+    public partial class PoseApplyCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
 

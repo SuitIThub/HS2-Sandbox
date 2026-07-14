@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// Sets an accessory slot's state (On / Off) by pressing the corresponding Studio UI button.
     /// Uses cached parent GameObjects from StudioScene/.../01_State/Viewport/Content/Slot.
     /// </summary>
-    public class AccessoryStateCommand : TimelineCommand
+    public partial class AccessoryStateCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
 

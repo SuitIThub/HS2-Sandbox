@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// Removes an element from a list variable either by index or by value.
     /// List name and value support variable interpolation. Index supports int variable names and literals.
     /// </summary>
-    public class ListRemoveCommand : TimelineCommand
+    public partial class ListRemoveCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

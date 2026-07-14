@@ -10,7 +10,7 @@ namespace HS2SandboxPlugin
     /// Starts a video recording using the VideoExport plugin and monitors progress until complete.
     /// Requires: [BepInPlugin("com.joan6694.illusionplugins.videoexport", "VideoExport", "2.0.3")]
     /// </summary>
-    public class VideoRecordCommand : TimelineCommand
+    public partial class VideoRecordCommand : TimelineCommand
     {
         private const string VideoExportGuid = "com.joan6694.illusionplugins.videoexport";
 

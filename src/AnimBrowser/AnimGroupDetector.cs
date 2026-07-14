@@ -14,13 +14,14 @@ namespace HS2SandboxPlugin
             Func<AnimGridItem, string> categoryNameProvider,
             Func<AnimGridItem, string> catalogPathProvider,
             bool pairWithinSubcategory,
-            Func<AnimGridItem, string>? subcategoryBucketKeyProvider = null)
+            Func<AnimGridItem, string>? subcategoryBucketKeyProvider = null,
+            Func<AnimGridItem, string?>? resolvedNameProvider = null)
         {
             if (items == null || items.Count < 2)
                 return new List<AnimDisplayGroupData>();
 
             if (!pairWithinSubcategory)
-                return DetectBucket(items, genderContextProvider, categoryNameProvider, catalogPathProvider, subcategoryBucketKeyProvider);
+                return DetectBucket(items, genderContextProvider, categoryNameProvider, catalogPathProvider, subcategoryBucketKeyProvider, resolvedNameProvider);
 
             var buckets = new Dictionary<string, List<AnimGridItem>>(StringComparer.Ordinal);
             var order = new List<string>();
@@ -41,7 +42,7 @@ namespace HS2SandboxPlugin
 
             var result = new List<AnimDisplayGroupData>();
             for (int i = 0; i < order.Count; i++)
-                result.AddRange(DetectBucket(buckets[order[i]], genderContextProvider, categoryNameProvider, catalogPathProvider, subcategoryBucketKeyProvider));
+                result.AddRange(DetectBucket(buckets[order[i]], genderContextProvider, categoryNameProvider, catalogPathProvider, subcategoryBucketKeyProvider, resolvedNameProvider));
             return result;
         }
 
@@ -51,21 +52,23 @@ namespace HS2SandboxPlugin
             IList<AnimGridItem> items,
             Func<AnimGridItem, string?> genderContextProvider,
             Func<AnimGridItem, string> categoryNameProvider,
-            Func<AnimGridItem, string> catalogPathProvider)
+            Func<AnimGridItem, string> catalogPathProvider,
+            Func<AnimGridItem, string?>? resolvedNameProvider = null)
         {
             if (items == null || items.Count < 2)
                 return null;
 
-            return BuildManualGroup(items, genderContextProvider, categoryNameProvider, catalogPathProvider);
+            return BuildManualGroup(items, genderContextProvider, categoryNameProvider, catalogPathProvider, resolvedNameProvider);
         }
 
         private static AnimDisplayGroupData? BuildManualGroup(
             IList<AnimGridItem> items,
             Func<AnimGridItem, string?> genderContextProvider,
             Func<AnimGridItem, string> categoryNameProvider,
-            Func<AnimGridItem, string> catalogPathProvider)
+            Func<AnimGridItem, string> catalogPathProvider,
+            Func<AnimGridItem, string?>? resolvedNameProvider)
         {
-            var cluster = BuildCandidates(items, genderContextProvider, catalogPathProvider);
+            var cluster = BuildCandidates(items, genderContextProvider, catalogPathProvider, resolvedNameProvider);
             if (cluster.Count < 2)
                 return null;
 
@@ -81,7 +84,8 @@ namespace HS2SandboxPlugin
         private static List<Candidate> BuildCandidates(
             IList<AnimGridItem> items,
             Func<AnimGridItem, string?> genderContextProvider,
-            Func<AnimGridItem, string> catalogPathProvider)
+            Func<AnimGridItem, string> catalogPathProvider,
+            Func<AnimGridItem, string?>? resolvedNameProvider)
         {
             var cluster = new List<Candidate>(items.Count);
             for (int i = 0; i < items.Count; i++)
@@ -90,8 +94,10 @@ namespace HS2SandboxPlugin
                 if (item == null)
                     continue;
 
-                AnimPhase phase = AnimGroupHeuristics.DetectPhase(item.DisplayName, out string afterPhase);
+                string? resolvedName = resolvedNameProvider?.Invoke(item);
+                AnimPhase phase = AnimGroupHeuristics.DetectPhase(resolvedName, item.DisplayName, out _);
                 AnimGender gender = AnimGroupHeuristics.DetectGenderForItem(
+                    resolvedName,
                     item.DisplayName,
                     catalogPathProvider(item),
                     genderContextProvider(item));
@@ -183,7 +189,8 @@ namespace HS2SandboxPlugin
             Func<AnimGridItem, string?> genderContextProvider,
             Func<AnimGridItem, string> categoryNameProvider,
             Func<AnimGridItem, string> catalogPathProvider,
-            Func<AnimGridItem, string>? subcategoryBucketKeyProvider)
+            Func<AnimGridItem, string>? subcategoryBucketKeyProvider,
+            Func<AnimGridItem, string?>? resolvedNameProvider)
         {
             var result = new List<AnimDisplayGroupData>();
             if (items == null || items.Count < 2)
@@ -198,8 +205,10 @@ namespace HS2SandboxPlugin
                 if (item == null)
                     continue;
 
-                AnimPhase phase = AnimGroupHeuristics.DetectPhase(item.DisplayName, out string afterPhase);
+                string? resolvedName = resolvedNameProvider?.Invoke(item);
+                AnimPhase phase = AnimGroupHeuristics.DetectPhase(resolvedName, item.DisplayName, out _);
                 AnimGender gender = AnimGroupHeuristics.DetectGenderForItem(
+                    resolvedName,
                     item.DisplayName,
                     catalogPathProvider(item),
                     genderContextProvider(item));

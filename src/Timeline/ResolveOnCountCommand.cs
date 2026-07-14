@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// If they match, completes immediately. If not, shows a Resolve button; when the user
     /// clicks it, simulates a click at (0,0) and continues.
     /// </summary>
-    public class ResolveOnCountCommand : TimelineCommand
+    public partial class ResolveOnCountCommand : TimelineCommand
     {
         public override string TypeId => "resolve_on_count";
         private int _expectedCount;

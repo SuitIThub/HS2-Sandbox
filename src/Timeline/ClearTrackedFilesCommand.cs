@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Calls Copy Script API to clear tracked files / clean (DELETE /api/tracking).
     /// </summary>
-    public class ClearTrackedFilesCommand : TimelineCommand
+    public partial class ClearTrackedFilesCommand : TimelineCommand
     {
         public override string TypeId => "clear_tracked";
 

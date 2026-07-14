@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Scrolls the mouse wheel up or down at the current cursor position (no move).
     /// </summary>
-    public class ScrollCommand : TimelineCommand
+    public partial class ScrollCommand : TimelineCommand
     {
         public override string TypeId => "scroll";
         private const int WheelDeltaOneNotch = 120;

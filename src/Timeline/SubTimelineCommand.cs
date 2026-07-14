@@ -11,7 +11,7 @@ namespace HS2SandboxPlugin
     /// runs all its commands, then returns to the parent timeline.
     /// Variables set inside the subtimeline are visible in the parent after it returns.
     /// </summary>
-    public class SubTimelineCommand : TimelineCommand
+    public partial class SubTimelineCommand : TimelineCommand
     {
         private static int _nextParamRowInstanceId;
 
@@ -256,7 +256,11 @@ namespace HS2SandboxPlugin
                 {
                     string entryTypeId = e.typeId;
                     string entryPayload = e.payload ?? "";
-                    ActionTimeline.MigrateLegacyCommand(ref entryTypeId, ref entryPayload);
+                    if (!ActionTimeline.TryPrepareCommandForLoad(ref entryTypeId, ref entryPayload))
+                    {
+                        ActionTimeline.NotifyDroppedRemovedCommandOnLoad();
+                        continue;
+                    }
                     var cmd = TimelineCommandFactory.Create(entryTypeId);
                     cmd.DeserializePayload(entryPayload);
                     cmd.Enabled = e.enabled;

@@ -10,7 +10,7 @@ using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
-    public class ActionTimeline : SubWindow, IOverlayDrawable
+    public partial class ActionTimeline : SubWindow, IOverlayDrawable
     {
         private readonly List<TimelineCommand> _commands = new();
         // View stack for subtimeline navigation — _activeCommands is what the UI shows
@@ -132,7 +132,6 @@ namespace HS2SandboxPlugin
             ["copy_rename"] = new Color(0.35f, 0.85f, 0.4f),
             ["clear_tracked"] = new Color(0.3f, 0.6f, 0.45f),
             // CopyScript Checks (yellow/amber)
-            ["wait_screenshot"] = new Color(0.95f, 0.75f, 0.25f),
             ["wait_empty_screenshots"] = new Color(0.9f, 0.7f, 0.35f),
             ["resolve_on_issue"] = new Color(0.92f, 0.8f, 0.3f),
             ["resolve_on_count"] = new Color(0.88f, 0.65f, 0.4f),
@@ -218,7 +217,7 @@ namespace HS2SandboxPlugin
         }
 
         /// <summary>Representative typeId per category for category color (same order as CategoryNames).</summary>
-        private static readonly string[] CategoryRepresentativeTypeIds = { "start_tracking", "wait_screenshot", "set_source_path", "simulate_key", "vnge_scene_next", "pose_library", "screenshot", "set", "set_list", "checkpoint", "pause", "video_record", "outfit_rotate", "pose_apply", "sub_timeline" };
+        private static readonly string[] CategoryRepresentativeTypeIds = { "start_tracking", "wait_empty_screenshots", "set_source_path", "simulate_key", "vnge_scene_next", "pose_library", "screenshot", "set", "set_list", "checkpoint", "pause", "video_record", "outfit_rotate", "pose_apply", "sub_timeline" };
 
         private static Color GetCategoryColor(int categoryIndex)
         {
@@ -275,7 +274,10 @@ namespace HS2SandboxPlugin
         {
             // Must run before Start: if Start throws (e.g. API client), we still need a valid list for DrawWindow/Update.
             _activeCommands = _commands;
+            WebOnEnable();
         }
+
+        private void OnDestroy() => WebOnDisable();
 
         protected override void Start()
         {
@@ -860,21 +862,30 @@ namespace HS2SandboxPlugin
                     string current = store.GetString(n);
                     string newVal = GUILayout.TextField(current ?? "", GUILayout.Width(valueWidth));
                     if (newVal != current)
+                    {
                         store.SetString(n, newVal);
+                        WebScheduleVariablesBroadcast();
+                    }
                 }
                 else if (type == "int")
                 {
                     int current = store.GetInt(n);
                     string s = GUILayout.TextField(current.ToString(), GUILayout.Width(valueWidth));
-                    if (int.TryParse(s, out int nVal))
+                    if (int.TryParse(s, out int nVal) && nVal != current)
+                    {
                         store.SetInt(n, nVal);
+                        WebScheduleVariablesBroadcast();
+                    }
                 }
                 else if (type == "bool")
                 {
                     bool current = store.GetBool(n);
                     bool next = GUILayout.Toggle(current, current ? "True" : "False", GUILayout.Width(valueWidth));
                     if (next != current)
+                    {
                         store.SetBoolExclusive(n, next);
+                        WebScheduleVariablesBroadcast();
+                    }
                 }
                 else if (type == "list")
                 {
@@ -885,7 +896,11 @@ namespace HS2SandboxPlugin
                         _listEditorText = string.Join("\n", store.GetList(n));
                         string captureName = n;
                         TimelineVariableStore captureStore = store;
-                        _listEditorOnApply = arr => captureStore.SetList(captureName, arr);
+                        _listEditorOnApply = arr =>
+                        {
+                            captureStore.SetList(captureName, arr);
+                            WebScheduleVariablesBroadcast();
+                        };
                         _listEditorWindowRect = new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 320f, 280f);
                         _listEditorOpen = true;
                     }
@@ -899,13 +914,20 @@ namespace HS2SandboxPlugin
                         _dictEditorText = SerializeDictEditorText(store.GetDict(n));
                         string captureName = n;
                         TimelineVariableStore captureStore = store;
-                        _dictEditorOnApply = d => captureStore.SetDict(captureName, d);
+                        _dictEditorOnApply = d =>
+                        {
+                            captureStore.SetDict(captureName, d);
+                            WebScheduleVariablesBroadcast();
+                        };
                         _dictEditorWindowRect = new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 320f, 280f);
                         _dictEditorOpen = true;
                     }
                 }
                 if (GUILayout.Button("X", GUILayout.Width(24)))
+                {
                     store.Remove(n);
+                    WebScheduleVariablesBroadcast();
+                }
                 GUILayout.EndHorizontal();
             }
 
@@ -1035,6 +1057,7 @@ namespace HS2SandboxPlugin
         {
             _persistentVarsDirty = true;
             _persistentVarsDirtyTime = Time.realtimeSinceStartup;
+            WebScheduleVariablesBroadcast();
         }
 
         private void MarkPinnedDisplayDirty()
@@ -1045,6 +1068,7 @@ namespace HS2SandboxPlugin
 
         private void Update()
         {
+            WebUpdate();
             _activeCommands ??= _commands;
             if (_persistentVarsDirty && Time.realtimeSinceStartup - _persistentVarsDirtyTime >= PersistentVarsSaveDelay)
             {
@@ -1202,8 +1226,6 @@ namespace HS2SandboxPlugin
                     DrawAddButton("Clean", "clear_tracked", btnW, btnH);
                     break;
                 case 1: // CopyScript Checks
-                    DrawAddButton("Wait SS", "wait_screenshot", btnW, btnH);
-                    GUILayout.Space(2);
                     DrawAddButton("Wait 0", "wait_empty_screenshots", btnW, btnH);
                     GUILayout.Space(2);
                     DrawAddButton("Resolve", "resolve_on_issue", btnW, btnH);
@@ -1377,6 +1399,7 @@ namespace HS2SandboxPlugin
             if (GUILayout.Button("Import", GUILayout.Width(58), GUILayout.Height(26)))
                 ImportTimeline();
             GUI.enabled = prevEnabledCtrl;
+            DrawWebServerControls();
             GUILayout.Space(8);
             if (_isRunning)
             {
@@ -2170,6 +2193,7 @@ namespace HS2SandboxPlugin
             _currentSubTimelineOwner = sub;
             _scrollPosition = Vector2.zero;
             _frameValidationErrors = null; // force rebuild for new view
+            WebScheduleTimelineBroadcast();
         }
 
         private void CloseSubTimelineView()
@@ -2181,6 +2205,7 @@ namespace HS2SandboxPlugin
             _currentSubTimelineOwner = parentOwner;
             _scrollPosition = Vector2.zero;
             _frameValidationErrors = null;
+            WebScheduleTimelineBroadcast();
         }
 
         /// <summary>
@@ -2420,7 +2445,11 @@ namespace HS2SandboxPlugin
                 {
                     string typeId = e.typeId;
                     string payload = e.payload ?? "";
-                    MigrateLegacyCommand(ref typeId, ref payload);
+                    if (!TryPrepareCommandForLoad(ref typeId, ref payload))
+                    {
+                        s_droppedRemovedCommandsOnLoad++;
+                        continue;
+                    }
                     var cmd = TimelineCommandFactory.Create(typeId);
                     cmd.DeserializePayload(payload);
                     cmd.Enabled = e.enabled;
@@ -2444,7 +2473,11 @@ namespace HS2SandboxPlugin
                 {
                     string typeId = e.typeId;
                     string payload = e.payload ?? "";
-                    MigrateLegacyCommand(ref typeId, ref payload);
+                    if (!TryPrepareCommandForLoad(ref typeId, ref payload))
+                    {
+                        s_droppedRemovedCommandsOnLoad++;
+                        continue;
+                    }
                     var cmd = TimelineCommandFactory.Create(typeId);
                     cmd.DeserializePayload(payload);
                     cmd.Enabled = e.enabled;
@@ -2523,21 +2556,14 @@ namespace HS2SandboxPlugin
             _runContext = new TimelineContext
             {
                 ApiClient = _apiClient,
-                Runner = this
+                Runner = this,
+                IsStopRequested = () => _stopRequested
             };
             var ctx = _runContext;
             ctx.OpenDisplay = OpenDisplayWindow;
             ctx.CloseDisplay = CloseDisplayWindow;
             ctx.Variables.CopyFrom(_persistentVariables);
             ctx.Variables.CopyFrom(_designTimeVariables);
-
-            if (_apiClient != null)
-            {
-                TrackedFilesResponse? initialResult = null;
-                yield return _apiClient.GetTrackedFilesAsync(1, r => initialResult = r);
-                if (initialResult != null && initialResult.success && initialResult.returned_count >= 1 && initialResult.files != null && initialResult.files.Length >= 1)
-                    ctx.LastScreenshotName = initialResult.files[0].original_name ?? "";
-            }
 
             // Pre-register all checkpoints so forward jumps (to a checkpoint later in the list)
             // work even before execution reaches them. Dynamic re-registration during execution
@@ -3131,6 +3157,7 @@ namespace HS2SandboxPlugin
                 PruneSubTimelineTemplateFlags(seen);
                 string json = BuildTimelineJson(entries, variables, subDefs.Count > 0 ? subDefs : null);
                 File.WriteAllText(_persistPath, json);
+                WebScheduleTimelineBroadcast();
             }
             catch (Exception ex)
             {
@@ -3215,6 +3242,22 @@ namespace HS2SandboxPlugin
             }
         }
 
+        private static int s_droppedRemovedCommandsOnLoad;
+
+        /// <summary>Obsolete commands stripped on load (e.g. removed <c>wait_screenshot</c>).</summary>
+        internal static bool ShouldDropRemovedCommandOnLoad(string typeId) =>
+            string.Equals(typeId, "wait_screenshot", StringComparison.Ordinal);
+
+        internal static void NotifyDroppedRemovedCommandOnLoad() => s_droppedRemovedCommandsOnLoad++;
+
+        internal static bool TryPrepareCommandForLoad(ref string typeId, ref string payload)
+        {
+            MigrateLegacyCommand(ref typeId, ref payload);
+            if (ShouldDropRemovedCommandOnLoad(typeId))
+                return false;
+            return true;
+        }
+
         /// <summary>Maps legacy command type ids to current equivalents (e.g. vnge_first -> vnge_load_scene with payload 1).</summary>
         internal static void MigrateLegacyCommand(ref string typeId, ref string payload)
         {
@@ -3238,6 +3281,7 @@ namespace HS2SandboxPlugin
         private void LoadTimelineFromJson(string json, bool replace = true)
         {
             if (string.IsNullOrWhiteSpace(json)) return;
+            s_droppedRemovedCommandsOnLoad = 0;
             if (replace)
             {
                 _commands.Clear();
@@ -3266,6 +3310,7 @@ namespace HS2SandboxPlugin
                     LoadCommandListFromEntries(entries, bodies, _commands);
                 ApplySavedVariables(json, replace);
                 NormalizeSubTimelineBodySharing();
+                FinalizeRemovedCommandMigration(replace);
                 return;
             }
             List<SavedTimelineEntry>? entriesLegacy = null;
@@ -3274,6 +3319,7 @@ namespace HS2SandboxPlugin
                 LoadCommandListFromEntries(entriesLegacy, bodies: null, _commands);
                 ApplySavedVariables(json, replace);
                 NormalizeSubTimelineBodySharing();
+                FinalizeRemovedCommandMigration(replace);
                 return;
             }
             var wrapper = JsonUtility.FromJson<SavedTimelineWrapper>(json);
@@ -3281,6 +3327,17 @@ namespace HS2SandboxPlugin
                 LoadCommandListFromEntries(new List<SavedTimelineEntry>(wrapper.entries), bodies: null, _commands);
             ApplySavedVariables(json, replace);
             NormalizeSubTimelineBodySharing();
+            FinalizeRemovedCommandMigration(replace);
+        }
+
+        private void FinalizeRemovedCommandMigration(bool replace)
+        {
+            int dropped = s_droppedRemovedCommandsOnLoad;
+            s_droppedRemovedCommandsOnLoad = 0;
+            if (dropped <= 0) return;
+            SandboxServices.Log.LogInfo($"Timeline load: removed {dropped} obsolete wait_screenshot command(s).");
+            if (replace)
+                SaveTimeline();
         }
 
         private void ApplySavedVariables(string json, bool replace, TimelineVariableStore? target = null)

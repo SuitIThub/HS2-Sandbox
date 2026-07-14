@@ -572,7 +572,8 @@ namespace HS2SandboxPlugin
                 items,
                 GetGenderContextName,
                 GetCategoryName,
-                GetOriginalCatalogPath);
+                GetOriginalCatalogPath,
+                GetResolvedAnimName);
             if (single == null)
                 return;
             var proposals = new List<AnimDisplayGroupData> { single };
@@ -781,6 +782,10 @@ namespace HS2SandboxPlugin
 
         private string? GetGenderContextName(AnimGridItem item) => _displayCatalog.GetGenderContextName(item);
 
+        /// <summary>Resolved animation label (user rename / auto-translation applied). Feeds gender/phase
+        /// detection so an English rename of a Japanese animation is classified by its English name.</summary>
+        private string? GetResolvedAnimName(AnimGridItem item) => _displayCatalog.GetItemDisplayLabel(item);
+
         private string GetCategoryName(AnimGridItem item) => _displayCatalog.GetCategoryName(item);
 
         private string GetCatalogPath(AnimGridItem item) => _displayCatalog.GetCatalogPath(item);
@@ -879,7 +884,8 @@ namespace HS2SandboxPlugin
                 GetCategoryName,
                 GetOriginalCatalogPath,
                 pairWithinSubcategory,
-                bucketKeys != null ? item => GetSubcategoryBucketKey(item, bucketKeys) : null));
+                bucketKeys != null ? item => GetSubcategoryBucketKey(item, bucketKeys) : null,
+                GetResolvedAnimName));
         }
 
         private AnimDisplayGroupData CloneDisplayGroupForReview(

@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Sets the CopyScript source path via API. On success refreshes the CopyScript window; on failure shows a Resolve button.
     /// </summary>
-    public class SetSourcePathCommand : TimelineCommand
+    public partial class SetSourcePathCommand : TimelineCommand
     {
         public override string TypeId => "set_source_path";
 

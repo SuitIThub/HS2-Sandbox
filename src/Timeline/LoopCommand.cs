@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// Jumps to a named checkpoint, but only up to a limited number of times per run.
     /// After the limit is reached, execution continues to the next command instead of jumping.
     /// </summary>
-    public class LoopCommand : TimelineCommand
+    public partial class LoopCommand : TimelineCommand
     {
         public override string TypeId => "loop";
         private string _checkpointName = "";

@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Sets the CopyScript naming pattern via API. On success refreshes the CopyScript window; on failure shows a Resolve button.
     /// </summary>
-    public class SetNamePatternCommand : TimelineCommand
+    public partial class SetNamePatternCommand : TimelineCommand
     {
         public override string TypeId => "set_name_pattern";
 

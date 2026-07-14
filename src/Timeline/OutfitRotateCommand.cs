@@ -9,7 +9,7 @@ namespace HS2SandboxPlugin
     /// Rotates through outfits by calling FashionLineController.PrevInLine() or NextInLine()
     /// from the Fashion Line plugin (prolo.fashionline).
     /// </summary>
-    public class OutfitRotateCommand : TimelineCommand
+    public partial class OutfitRotateCommand : TimelineCommand
     {
         private const string ControllerTypeName = "FashionLineController";
         private const string MethodPrev = "PrevInLine";

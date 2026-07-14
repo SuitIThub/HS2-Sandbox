@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Calls Copy Script API to start tracking (POST /api/tracking/start).
     /// </summary>
-    public class StartTrackingCommand : TimelineCommand
+    public partial class StartTrackingCommand : TimelineCommand
     {
         public override string TypeId => "start_tracking";
 

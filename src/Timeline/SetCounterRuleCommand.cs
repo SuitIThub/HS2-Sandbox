@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Sets a CopyScript counter rule by tag name via API. UI matches CopyScript rule row: tag + start, increment, step, max. On success refreshes CopyScript window; on failure shows Resolve.
     /// </summary>
-    public class SetCounterRuleCommand : TimelineCommand
+    public partial class SetCounterRuleCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
 

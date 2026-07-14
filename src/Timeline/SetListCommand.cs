@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Defines a list variable by name. The list is edited via the list editor. Used by Set list rule and List commands when "use list variable" is checked.
     /// </summary>
-    public class SetListCommand : TimelineCommand
+    public partial class SetListCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
         private const char ValuesSeparator = '\u0002';

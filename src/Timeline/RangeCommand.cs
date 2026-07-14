@@ -11,7 +11,7 @@ namespace HS2SandboxPlugin
     /// wraps back to the start after the last one. A descending range like <c>"5-1"</c> counts down.
     /// Parsing/querying lives in <see cref="NumberRange"/>.
     /// </summary>
-    public class RangeCommand : TimelineCommand
+    public partial class RangeCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
 

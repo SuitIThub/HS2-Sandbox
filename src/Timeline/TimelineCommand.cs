@@ -49,6 +49,27 @@ namespace HS2SandboxPlugin
         public abstract void Execute(TimelineContext ctx, Action onComplete);
         public abstract string SerializePayload();
         public abstract void DeserializePayload(string payload);
+
+        /// <summary>Describes editable fields for the web remote UI. Override for structured editors; default exposes raw payload.</summary>
+        public virtual void AppendEditFields(CommandEditBuilder b)
+        {
+            b.Payload(() => SerializePayload(), DeserializePayload);
+        }
+
+        /// <summary>Apply a single field change from the web UI after <see cref="AppendEditFields"/>.</summary>
+        public void ApplyWebEditField(string fieldId, string? value)
+        {
+            var b = new CommandEditBuilder();
+            AppendEditFields(b);
+            b.ApplyField(fieldId, value);
+        }
+
+        public string BuildEditSchemaJson()
+        {
+            var b = new CommandEditBuilder();
+            AppendEditFields(b);
+            return b.BuildJson();
+        }
     }
 
     /// <summary>

@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Sets a CopyScript list rule by tag name via API. UI matches CopyScript rule row: tag + values (comma-separated), step. On success refreshes CopyScript window; on failure shows Resolve.
     /// </summary>
-    public class SetListRuleCommand : TimelineCommand
+    public partial class SetListRuleCommand : TimelineCommand
     {
         private const char PayloadSeparator = '\u0001';
         private const char ValuesSeparator = '\u0002';

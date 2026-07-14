@@ -18,6 +18,7 @@ namespace HS2SandboxPlugin
         private void Awake()
         {
             SandboxServices.Initialize(Logger, Config);
+            TimelineWebBepInConfig.Register(Config, TimelineWebConfig.LoadFromFile());
             Logger.LogInfo($"{PluginName} v{PluginVersion} loaded");
         }
 

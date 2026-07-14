@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// Inserts a value into a list variable at a given index, or appends/prepends it.
     /// List name and value support variable interpolation. Index supports int variable names and literals.
     /// </summary>
-    public class ListInsertCommand : TimelineCommand
+    public partial class ListInsertCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

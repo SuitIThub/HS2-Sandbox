@@ -10,7 +10,7 @@ namespace HS2SandboxPlugin
     /// Elements whose keys are absent in the dict produce an empty string entry.
     /// All name fields support variable interpolation.
     /// </summary>
-    public class ListApplyDictCommand : TimelineCommand
+    public partial class ListApplyDictCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

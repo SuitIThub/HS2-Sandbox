@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Calls Copy Script API to stop tracking (POST /api/tracking/stop).
     /// </summary>
-    public class StopTrackingCommand : TimelineCommand
+    public partial class StopTrackingCommand : TimelineCommand
     {
         public override string TypeId => "stop_tracking";
 

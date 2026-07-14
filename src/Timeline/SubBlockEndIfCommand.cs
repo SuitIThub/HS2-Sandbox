@@ -8,7 +8,7 @@ namespace HS2SandboxPlugin
     /// When a taken branch completes, the runner jumps here (skipping the remaining branches).
     /// Required: every If must be balanced by a matching End If (enforced by validation).
     /// </summary>
-    public class SubBlockEndIfCommand : TimelineCommand
+    public partial class SubBlockEndIfCommand : TimelineCommand
     {
         public override string TypeId => "sub_endif";
 

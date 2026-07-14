@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// VNGE: load scene by index. Calls VngePython.LoadSceneByIndex(index).
     /// </summary>
-    public class VngeLoadSceneByIndexCommand : TimelineCommand
+    public partial class VngeLoadSceneByIndexCommand : TimelineCommand
     {
         public override string TypeId => "vnge_load_scene";
 

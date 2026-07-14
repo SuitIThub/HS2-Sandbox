@@ -6,7 +6,7 @@ namespace HS2SandboxPlugin
     /// <summary>
     /// Calls the Screenshot plugin <c>SetScreenshotResolution</c> (F11 render size).
     /// </summary>
-    public class ScreenshotResolutionCommand : TimelineCommand
+    public partial class ScreenshotResolutionCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

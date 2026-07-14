@@ -7,7 +7,7 @@ namespace HS2SandboxPlugin
     /// Sets a key/value pair inside a dictionary variable. The dictionary is created if it does not exist.
     /// Dictionary name, key, and value all support variable interpolation.
     /// </summary>
-    public class DictSetCommand : TimelineCommand
+    public partial class DictSetCommand : TimelineCommand
     {
         private const char Sep = '\u0001';
 

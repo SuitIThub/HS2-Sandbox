@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#252a33" />
+  <meta name="description" content="Remote control for HS2 Sandbox Action Timeline" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Timeline" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/icon-192.png" type="image/png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <title>Timeline Remote</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <header class="app-header" id="app-header">
+    <div class="topbar">
+      <h1>Timeline Remote</h1>
+      <span id="status-badge" class="badge">Connecting…</span>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="dashboard">Dashboard</button>
+      <button class="tab" data-tab="studio">Studio Live</button>
+      <button class="tab" data-tab="timeline">Timeline</button>
+      <button class="tab" data-tab="variables">Variables</button>
+      <button class="tab" data-tab="log">Log</button>
+    </nav>
+    <div id="log-filter-bar" class="log-filter-bar" hidden>
+      <input type="search" id="log-filter" class="log-filter-input" placeholder="Filter lines (substring)…" autocomplete="off" spellcheck="false" />
+      <button type="button" id="btn-log-refresh" class="primary">Reload</button>
+      <label class="log-filter-check"><input type="checkbox" id="log-autoscroll" checked> Auto-scroll</label>
+      <span id="log-meta" class="log-meta"></span>
+    </div>
+  </header>
+  <main id="app-main">
+    <section id="panel-dashboard" class="panel active"></section>
+    <section id="panel-studio" class="panel"></section>
+    <section id="panel-timeline" class="panel"></section>
+    <section id="panel-variables" class="panel"></section>
+    <section id="panel-log" class="panel"></section>
+  </main>
+  <div id="token-gate" class="token-gate" hidden>
+    <div class="token-gate-card">
+      <h2>Access token</h2>
+      <p class="hint">Paste the token from the BepInEx log or use <code>?token=…</code> in the URL once — it will be saved in this browser.</p>
+      <input type="text" id="token-input" class="token-input" placeholder="Token" autocomplete="off" spellcheck="false" />
+      <button type="button" id="token-save" class="primary">Connect</button>
+    </div>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
