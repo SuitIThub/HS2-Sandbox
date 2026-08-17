@@ -1045,12 +1045,16 @@ namespace HS2SandboxPlugin
                 return;
             }
 
+            // AI on: search bar is the Core query only — never literal-filter DisplayName
+            // (that hid semantic hits whose filenames don't contain the typed words).
+            string nameFilter = _aiSearchEnabled ? "" : (_searchText ?? "");
+            bool useRegex = _aiSearchEnabled ? false : _searchUseRegex;
             _displayEntries = PoseBrowserGridLayout.BuildFilteredDisplayList(
                 _allItems,
                 _groupDb,
                 _dataService.PoseRootPath,
-                _searchText,
-                _searchUseRegex,
+                nameFilter,
+                useRegex,
                 ref _searchRegexError,
                 _tagFiltersInclude,
                 _tagFiltersExclude,
@@ -1058,6 +1062,7 @@ namespace HS2SandboxPlugin
                 _showFavoritesOnly,
                 _tagFilterGroupsMode,
                 _tagFilterThumbnailMode);
+            ApplyAiSearchIntersection();
             PoseBrowserGridLayout.SortDisplayEntries(
                 _displayEntries, _groupDb, _dataService.PoseRootPath, _poseSortMode, _sortAscending);
             SyncFilteredItemsFromDisplay();

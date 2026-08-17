@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Studio;
 
@@ -16,35 +17,33 @@ namespace HS2SandboxPlugin
         internal static PoseBrowserWindow? ActiveInstance { get; set; }
 
         /// <summary>True when a Pose Browser window is alive and able to service apply requests.</summary>
-        public static bool IsAvailable => ActiveInstance != null;
+        public static bool IsAvailable => ActiveInstance != null || PoseBrowserHostService.IsReady;
 
         /// <summary>
         /// Applies the pose at <paramref name="posePath"/> to the characters currently marked in the
         /// Studio workspace, using the Pose Browser's normal apply logic.
+        /// Falls back to headless <see cref="PoseBrowserHostService"/> when no window is alive.
         /// </summary>
-        /// <returns>True when the pose was found and applied.</returns>
         public static bool TryApplyPoseByPath(string posePath)
         {
-            return ActiveInstance != null && ActiveInstance.ExternalApplyPoseByPath(posePath, null);
+            if (ActiveInstance != null)
+                return ActiveInstance.ExternalApplyPoseByPath(posePath, null);
+            return PoseBrowserHostService.TryApplyPoseByPath(posePath, null);
         }
 
         /// <summary>
         /// Applies the pose at <paramref name="posePath"/> to <paramref name="targetCharacter"/> only.
-        /// When <paramref name="targetCharacter"/> is <c>null</c>, falls back to the normal apply logic
-        /// against the workspace selection (same as <see cref="TryApplyPoseByPath(string)"/>).
         /// </summary>
-        /// <returns>True when the pose was found and applied.</returns>
         public static bool TryApplyPoseByPath(string posePath, OCIChar? targetCharacter)
         {
-            return ActiveInstance != null && ActiveInstance.ExternalApplyPoseByPath(posePath, targetCharacter);
+            if (ActiveInstance != null)
+                return ActiveInstance.ExternalApplyPoseByPath(posePath, targetCharacter);
+            return PoseBrowserHostService.TryApplyPoseByPath(posePath, targetCharacter);
         }
 
         /// <summary>
-        /// Applies all member poses of the pose group identified by <paramref name="groupPath"/> (its group
-        /// name, as produced by the group "Copy path" button — the group id is also accepted) to the
-        /// characters currently marked in the Studio workspace. The priority list is applied.
+        /// Applies all member poses of the pose group identified by <paramref name="groupPath"/>.
         /// </summary>
-        /// <returns>True when the group was found and applied.</returns>
         public static bool TryApplyGroupPoseByPath(string groupPath)
         {
             return ActiveInstance != null && ActiveInstance.ExternalApplyGroupPoseByPath(groupPath, null);
@@ -52,14 +51,109 @@ namespace HS2SandboxPlugin
 
         /// <summary>
         /// Applies all member poses of the pose group identified by <paramref name="groupPath"/> to
-        /// <paramref name="characters"/>. When <paramref name="characters"/> is <c>null</c> or empty, falls
-        /// back to the workspace selection (same as <see cref="TryApplyGroupPoseByPath(string)"/>). The
-        /// priority list is applied in both cases.
+        /// <paramref name="characters"/>.
         /// </summary>
-        /// <returns>True when the group was found and applied.</returns>
         public static bool TryApplyGroupPoseByPath(string groupPath, IList<OCIChar>? characters)
         {
             return ActiveInstance != null && ActiveInstance.ExternalApplyGroupPoseByPath(groupPath, characters);
+        }
+
+        /// <summary>Pose library root (<c>UserData/studio/pose</c>), if host is ready.</summary>
+        public static string? GetPoseRoot() => PoseBrowserHostService.PoseRoot;
+
+        /// <summary>
+        /// Stage 5a: restrict Pose Browser grid to AI search hit paths (relative or absolute).
+        /// Requires an alive window. Pass null/empty to clear.
+        /// </summary>
+        public static bool TrySetAiSearchResults(IEnumerable<string>? paths)
+        {
+            if (ActiveInstance == null)
+                return false;
+            ActiveInstance.SetAiSearchResults(paths);
+            return true;
+        }
+
+        /// <summary>Clear AI search allowlist filter.</summary>
+        public static bool TryClearAiSearchResults()
+        {
+            if (ActiveInstance == null)
+                return false;
+            ActiveInstance.ClearAiSearchResults();
+            return true;
+        }
+
+        /// <summary>True when AI search filter is active on the live window.</summary>
+        public static bool IsAiSearchActive =>
+            ActiveInstance != null && ActiveInstance.AiSearchActive;
+
+        /// <summary>
+        /// Show a temporary AI link-folder of existing library poses (references only).
+        /// Paths may be absolute or library-relative.
+        /// </summary>
+        public static bool TryShowAiLinkFolder(IEnumerable<string>? paths, string? title = null)
+        {
+            if (ActiveInstance == null)
+                return false;
+            ActiveInstance.ShowAiLinkFolder(paths, title);
+            return true;
+        }
+
+        /// <summary>Clear the temporary AI link-folder view.</summary>
+        public static bool TryClearAiLinkFolder()
+        {
+            if (ActiveInstance == null)
+                return false;
+            ActiveInstance.ClearAiLinkFolder();
+            return true;
+        }
+
+        /// <summary>Absolute file paths of checkbox-selected library poses (alive window only).</summary>
+        public static bool TryGetSelectedPoseAbsolutePaths(out IReadOnlyList<string> paths)
+        {
+            paths = Array.Empty<string>();
+            if (ActiveInstance == null)
+                return false;
+            var list = ActiveInstance.GetSelectedLibraryAbsolutePaths();
+            paths = list;
+            return true;
+        }
+
+        /// <summary>Relative paths of checkbox-selected library poses.</summary>
+        public static bool TryGetSelectedPoseRelativePaths(out IReadOnlyList<string> paths)
+        {
+            paths = Array.Empty<string>();
+            if (ActiveInstance == null)
+                return false;
+            var list = ActiveInstance.GetSelectedLibraryRelativePaths();
+            paths = list;
+            return true;
+        }
+
+        /// <summary>
+        /// Load the pose's Main item (pos/rot/scale from item system) for StudioAI index capture.
+        /// Caller must wait at least one frame after pose apply (FK/tree settle), matching thumbnail
+        /// capture. Returns <c>false</c> when an attached Main's body-part parent is not ready yet
+        /// — yield and retry. Returns <c>true</c> when done (no Main, or load attempted).
+        /// Call <see cref="TryCleanupIndexCaptureMainItems"/> after screenshots.
+        /// </summary>
+        public static bool TryLoadMainItemForPose(string posePath)
+        {
+            return PoseBrowserHostService.TryLoadMainItemForPose(posePath, null);
+        }
+
+        /// <summary>Unload items spawned by <see cref="TryLoadMainItemForPose"/>.</summary>
+        public static bool TryCleanupIndexCaptureMainItems()
+        {
+            PoseBrowserHostService.CleanupIndexCaptureMainItems();
+            return true;
+        }
+
+        /// <summary>
+        /// True when Main item attach parent is still missing from the workspace tree after pose apply.
+        /// </summary>
+        public static bool IsMainItemAttachParentPending(string posePath)
+        {
+            return PoseBrowserHostService.IsMainItemAttachParentPending(posePath, null);
         }
     }
 }

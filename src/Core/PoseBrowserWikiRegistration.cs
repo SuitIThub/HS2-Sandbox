@@ -436,6 +436,7 @@ namespace HS2SandboxPlugin
             GUILayout.BeginVertical(GUI.skin.box);
             GUILayout.Label("<b>☑</b> — include row in <b>Load Selection</b> (unchecked rows are skipped).");
             GUILayout.Label("<b>Name button</b> — load that one entry immediately.");
+            GUILayout.Label("<b>★ / ☆</b> — mark as the pose’s <b>main</b> item (one per pose). Thumbnail capture can auto-load it.");
             GUILayout.Label("<b>✎</b> — rename the display label (saved in <b>pose_items.tsv</b>).");
             GUILayout.Label("<b>X</b> — remove the entry from this pose.");
             GUILayout.Label("<b>Bold name</b> — same catalog item is currently selected in Studio (still a button).");
@@ -460,7 +461,7 @@ namespace HS2SandboxPlugin
             GUILayout.Space(6f);
             GUILayout.Label("<b>Data file</b>");
             GUILayout.Label(
-                "<b>pose_items.tsv</b> (v5) under <b>BepInEx/config/com.hs2.sandbox/</b>, keyed by pose path relative to the library. Move/rename pose files update keys through the browser like tags.");
+                "<b>pose_items.tsv</b> (v6) under <b>BepInEx/config/com.hs2.sandbox/</b>, keyed by pose path relative to the library. Move/rename pose files update keys through the browser like tags. Older v5 files load and upgrade on save.");
 
             GUILayout.Space(8f);
             NavButton("← Pose files & actions", WikiCategoryRoot, PagePoseFiles);
@@ -739,6 +740,7 @@ namespace HS2SandboxPlugin
                 "Select one or more library poses (member checkboxes), then click <b>Thumbnails…</b> in the bottom selection bar.");
             GUILayout.BeginVertical(GUI.skin.box);
             GUILayout.Label("• Each pose in the queue is applied to Studio-selected character(s) before its shot.");
+            GUILayout.Label("• If the pose has a <b>main</b> item (★ in the Items pane), it is spawned for the shot when <b>Load main item</b> is checked (default on), then removed before the next pose.");
             GUILayout.Label("• The overlay shows a draggable/resizable green frame over the scene.");
             GUILayout.Label("• <b>Capture</b> — save PNG into the pose file and advance.");
             GUILayout.Label("• <b>Skip</b> — advance without writing a file.");
@@ -887,7 +889,7 @@ namespace HS2SandboxPlugin
             GUILayout.Label("• <b>pose_browser_history.json</b> — per-character pose history (undo/redo snapshots).");
             GUILayout.Label("• <b>pose_tags.tsv</b> — per-pose tags and favorites (atomic save).");
             GUILayout.Label("• <b>pose_groups.tsv</b> — group membership, tags, relative offsets, body heights per pose (v3 TSV).");
-            GUILayout.Label("• <b>pose_items.tsv</b> — workspace items registered per pose (catalog paths, layout, attach data; v5 TSV).");
+            GUILayout.Label("• <b>pose_items.tsv</b> — workspace items registered per pose (catalog paths, layout, attach data, main flag; v6 TSV).");
             GUILayout.Label("• <b>pose_browser_character_config.json</b> — unified character priority list for multi-character apply.");
             GUILayout.Label("• BepInEx <b>Pose Browser</b> section — <b>Card column width</b> and <b>Items per page</b> mirrored from Options.");
 

@@ -427,6 +427,7 @@ namespace HS2SandboxPlugin
                 adjustForBodyHeight,
                 adjustForObjectScale,
                 new PoseItemLoadOptions(),
+                out _,
                 out rowWarning);
 
         public static bool TryApplyRecordToCharacter(
@@ -435,12 +436,32 @@ namespace HS2SandboxPlugin
             bool adjustForBodyHeight,
             bool adjustForObjectScale,
             PoseItemLoadOptions options,
+            out string? rowWarning) =>
+            TryApplyRecordToCharacter(
+                record,
+                anchor,
+                adjustForBodyHeight,
+                adjustForObjectScale,
+                options,
+                out _,
+                out rowWarning);
+
+        public static bool TryApplyRecordToCharacter(
+            PoseAssociatedItemRecord record,
+            OCIChar anchor,
+            bool adjustForBodyHeight,
+            bool adjustForObjectScale,
+            PoseItemLoadOptions options,
+            out OCIItem? spawnedItem,
             out string? rowWarning)
         {
             rowWarning = null;
+            spawnedItem = null;
             OCIItem? oci = TrySpawnItem(record);
             if (oci == null)
                 return false;
+
+            spawnedItem = oci;
 
             bool forceFree = options.ForceFreePlacement;
             TreeNodeObject? parentTree = forceFree ? null : ResolveParentTreeNode(anchor, record);
@@ -494,6 +515,31 @@ namespace HS2SandboxPlugin
             return true;
         }
 
+        public static bool TryDeleteWorkspaceItem(OCIItem item)
+        {
+            if (item == null)
+                return false;
+
+            try
+            {
+                TreeNodeObject? node = item.treeNodeObject;
+                if (node == null)
+                    return false;
+
+                var tree = PoseDataService.TryGetStudioTreeNodeCtrl();
+                if (tree == null)
+                    return false;
+
+                tree.DeleteNode(node);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                SandboxServices.Log.LogWarning($"PoseBrowser: Failed to delete workspace item: {ex.Message}");
+                return false;
+            }
+        }
+
         private static bool TryApplyRecordTransform(
             OCIItem oci,
             OCIChar anchor,
@@ -508,36 +554,59 @@ namespace HS2SandboxPlugin
             transformWarning = null;
             bool storedAsAttached = PoseItemTreeAttach.IsAttachedToBodyPart(record);
             bool legacyAttachStorage = storedAsAttached && !record.HasAttachChangeAmount;
-
-            if (!TryComputeFreeWorldTransform(
-                    anchor,
-                    record,
-                    adjustForBodyHeight,
-                    adjustForObjectScale,
-                    out Vector3 worldPosition,
-                    out Quaternion worldRotation,
-                    out Vector3 scale) &&
-                !(legacyAttachStorage && TryComputeLegacyBoneWorldTransform(
-                    anchor, record, out worldPosition, out worldRotation)))
-                return false;
-
-            Vector3 pos = worldPosition;
-            Quaternion rot = worldRotation;
-            Vector3 itemScale = scale;
-
             bool applyAsAttachLocal = attachedToBodyPart && !forceFree;
-            if (applyAsAttachLocal)
+
+            Vector3 pos;
+            Quaternion rot;
+            Vector3 itemScale;
+
+            // After TreeNodeCtrl.SetParent, Studio stores the item in parent ChangeAmount space.
+            // Prefer the saved attach offsets — they do not depend on bone world matrices being
+            // settled after a just-applied pose (world→local conversion does, and often misses).
+            if (applyAsAttachLocal && record.HasAttachChangeAmount)
             {
-                if (!TryWorldToAttachChangeAmount(oci, worldPosition, worldRotation, out Vector3 caPos, out Quaternion caRot))
+                pos = ScaleStoredVectorWithCharacter(
+                    record.AttachChangePosition, record, anchor, adjustForObjectScale);
+                rot = record.AttachChangeRotation;
+                itemScale = record.ItemScale;
+                if (adjustForObjectScale &&
+                    PoseDataService.TryGetCharacterObjectScale(anchor, out Vector3 currentAnchorScale))
                 {
-                    transformWarning =
-                        "Attach parent not ready — item placed in world space";
-                    applyAsAttachLocal = false;
+                    itemScale = ScaleStoredItemScaleWithCharacter(
+                        record.ItemScale, record, currentAnchorScale);
                 }
-                else
+            }
+            else
+            {
+                if (!TryComputeFreeWorldTransform(
+                        anchor,
+                        record,
+                        adjustForBodyHeight,
+                        adjustForObjectScale,
+                        out Vector3 worldPosition,
+                        out Quaternion worldRotation,
+                        out itemScale) &&
+                    !(legacyAttachStorage && TryComputeLegacyBoneWorldTransform(
+                        anchor, record, out worldPosition, out worldRotation)))
+                    return false;
+
+                pos = worldPosition;
+                rot = worldRotation;
+
+                if (applyAsAttachLocal)
                 {
-                    pos = caPos;
-                    rot = caRot;
+                    if (!TryWorldToAttachChangeAmount(
+                            oci, worldPosition, worldRotation, out Vector3 caPos, out Quaternion caRot))
+                    {
+                        transformWarning =
+                            "Attach parent not ready — item placed in world space";
+                        applyAsAttachLocal = false;
+                    }
+                    else
+                    {
+                        pos = caPos;
+                        rot = caRot;
+                    }
                 }
             }
 

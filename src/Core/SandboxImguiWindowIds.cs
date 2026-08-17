@@ -47,6 +47,7 @@ namespace HS2SandboxPlugin
             public const int ItemAssociation = 2028;
             public const int StashDocked = 2029;
             public const int StashUndocked = 2030;
+            public const int Index = 2031;
         }
 
         internal static class AnimBrowser

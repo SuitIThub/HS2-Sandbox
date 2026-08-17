@@ -70,15 +70,56 @@ namespace HS2SandboxPlugin
             var items = new List<PoseGridItem>();
             if (!Directory.Exists(folderPath)) return items;
 
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var dirInfo = new DirectoryInfo(folderPath);
             foreach (var file in dirInfo.GetFiles())
             {
+                if (string.Equals(file.Name, PoseLinkManifest.FileName, StringComparison.OrdinalIgnoreCase))
+                    continue;
                 var item = TryLoadPoseItem(file);
-                if (item != null)
-                    items.Add(item);
+                if (item == null) continue;
+                string rel = item.RelativePath(PoseRootPath);
+                if (!string.IsNullOrEmpty(rel))
+                    seen.Add(rel);
+                items.Add(item);
+            }
+
+            if (PoseLinkManifest.TryLoad(folderPath, out var links))
+            {
+                foreach (var linkRel in links)
+                {
+                    if (string.IsNullOrEmpty(linkRel) || seen.Contains(linkRel))
+                        continue;
+                    var linkItem = TryCreateLinkItem(linkRel);
+                    if (linkItem == null) continue;
+                    seen.Add(linkRel);
+                    items.Add(linkItem);
+                }
             }
 
             return items;
+        }
+
+        /// <summary>
+        /// Build a grid row that references another library pose (edits hit the original file).
+        /// </summary>
+        public PoseGridItem? TryCreateLinkItem(string relativePath)
+        {
+            string key = PoseGroupDatabase.NormalizeMemberPath(relativePath ?? "");
+            if (string.IsNullOrEmpty(key)) return null;
+            try
+            {
+                string full = Path.GetFullPath(Path.Combine(PoseRootPath, key.Replace('/', Path.DirectorySeparatorChar)));
+                if (!File.Exists(full)) return null;
+                var item = TryLoadPoseItem(new FileInfo(full));
+                if (item == null) return null;
+                item.LinkTargetRelativePath = key;
+                return item;
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         /// <summary>Loads all pose files under <paramref name="rootPath"/> recursively (excludes backup folder).</summary>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
@@ -25,6 +26,8 @@ namespace HS2SandboxPlugin
         private readonly Dictionary<int, bool> _itemAssociationRowChecked = new Dictionary<int, bool>();
         private readonly Dictionary<int, string?> _itemAssociationRowWarnings = new Dictionary<int, string?>();
         private readonly HashSet<string> _itemAssociationCandidateKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<OCIItem> _thumbCaptureSpawnedMainItems = new List<OCIItem>();
+        private Coroutine? _thumbCaptureMainItemLoadCoroutine;
 
         private PauseCtrl.FileInfo? _itemAssociationCachedPoseFileInfo;
         private bool _itemAssociationCachedPoseFileInfoValid;
@@ -353,6 +356,21 @@ namespace HS2SandboxPlugin
             }
 
             if (GUILayout.Button(
+                    new GUIContent(
+                        record.IsMain ? "★" : "☆",
+                        record.IsMain
+                            ? "Clear main item (used for thumbnail capture)"
+                            : "Mark as main item for thumbnail capture"),
+                    _itemPaneIconButtonStyle!,
+                    GUILayout.Width(ItemPaneIconButtonWidth),
+                    PoseBrowserScale.H(20f)))
+            {
+                int mainIndex = index;
+                bool setMain = !record.IsMain;
+                ScheduleItemPaneGuiAction(() => SetStoredItemMainAt(mainIndex, setMain));
+            }
+
+            if (GUILayout.Button(
                     new GUIContent("✎", "Rename item label"),
                     _itemPaneIconButtonStyle!,
                     GUILayout.Width(ItemPaneIconButtonWidth),
@@ -472,6 +490,15 @@ namespace HS2SandboxPlugin
                 GUILayout.MinHeight(canLoad ? 0f : 20f));
         }
 
+        private void SetStoredItemMainAt(int index, bool isMain)
+        {
+            if (_itemAssociationPose == null)
+                return;
+
+            if (_itemDb.TrySetMainItemAt(_itemAssociationPose, index, isMain))
+                RefreshItemAssociationLiveState(force: true);
+        }
+
         private void CommitItemRename()
         {
             if (_itemRenameIndex < 0 || _itemAssociationPose == null)
@@ -499,16 +526,20 @@ namespace HS2SandboxPlugin
         private void LoadAssociatedItems(
             PoseGridItem pose,
             IEnumerable<int> indices,
-            bool ignoreCheckboxes)
+            bool ignoreCheckboxes,
+            List<OCIItem>? trackSpawned = null,
+            PoseItemLoadOptions? optionsOverride = null)
         {
-            if (_itemPaneCachedChars.Count != 1)
-                RefreshItemAssociationLiveState(force: true);
-            if (_itemPaneCachedChars.Count != 1)
+            // Live selection — same resolution whether the Items pane is open or thumbnail capture runs.
+            var chars = new List<OCIChar>();
+            foreach (var c in _dataService.GetSelectedCharacters())
+                chars.Add(c);
+            if (chars.Count != 1)
                 return;
 
-            OCIChar anchor = _itemPaneCachedChars[0];
+            OCIChar anchor = chars[0];
             var records = _itemDb.GetItems(pose);
-            var options = BuildItemLoadOptions();
+            var options = optionsOverride ?? BuildItemLoadOptions();
             int loaded = 0;
 
             foreach (int index in indices)
@@ -526,10 +557,19 @@ namespace HS2SandboxPlugin
                         adjustForBodyHeight: true,
                         adjustForObjectScale: true,
                         options,
+                        out OCIItem? spawned,
                         out string? warn))
                 {
                     loaded++;
                     _itemAssociationRowWarnings[index] = warn;
+                    if (trackSpawned != null && spawned != null)
+                        trackSpawned.Add(spawned);
+                }
+                else if (spawned != null)
+                {
+                    // Spawned but transform failed — still track so thumbnail cleanup can remove it.
+                    if (trackSpawned != null)
+                        trackSpawned.Add(spawned);
                 }
             }
 
@@ -538,6 +578,169 @@ namespace HS2SandboxPlugin
                 RefreshItemAssociationLiveState(force: true);
                 SandboxServices.Log.LogMessage($"PoseBrowser: Loaded {loaded} item(s) for \"{pose.DisplayName}\".");
             }
+        }
+
+        private void ApplyPoseForThumbnailCapture(PoseGridItem item)
+        {
+            StopThumbCaptureMainItemLoadCoroutine();
+            CleanupThumbCaptureMainItems();
+            ApplyPoseToSelectedWithUsage(item);
+            if (_thumbCapture.LoadMainItem)
+                _thumbCaptureMainItemLoadCoroutine = StartCoroutine(LoadMainItemForThumbnailAfterPose(item));
+        }
+
+        private void OnThumbCaptureLoadMainItemChanged()
+        {
+            if (!_thumbCapture.IsActive)
+                return;
+
+            if (!_thumbCapture.LoadMainItem)
+            {
+                StopThumbCaptureMainItemLoadCoroutine();
+                CleanupThumbCaptureMainItems();
+                return;
+            }
+
+            if (_thumbCapture.CurrentItem != null)
+                TryLoadMainItemForThumbnail(_thumbCapture.CurrentItem);
+        }
+
+        /// <summary>
+        /// After pose apply, wait until Studio has updated FK/workspace tree, then load via the
+        /// same <see cref="LoadAssociatedItems"/> path as clicking a stored item name.
+        /// </summary>
+        private IEnumerator LoadMainItemForThumbnailAfterPose(PoseGridItem pose)
+        {
+            // fileInfo.Apply updates bones; tree parenting needs the following LateUpdate.
+            yield return null;
+            yield return new WaitForEndOfFrame();
+
+            _thumbCaptureMainItemLoadCoroutine = null;
+            if (!_thumbCapture.IsActive || !_thumbCapture.LoadMainItem)
+                yield break;
+            if (_thumbCapture.CurrentItem == null ||
+                !ReferenceEquals(_thumbCapture.CurrentItem, pose))
+                yield break;
+
+            // Attached mains: retry briefly if the body-part tree row is not ready yet.
+            for (int attempt = 0; attempt < 10; attempt++)
+            {
+                if (!_thumbCapture.IsActive || !_thumbCapture.LoadMainItem)
+                    yield break;
+                if (_thumbCapture.CurrentItem == null ||
+                    !ReferenceEquals(_thumbCapture.CurrentItem, pose))
+                    yield break;
+
+                if (TryLoadMainItemForThumbnail(pose))
+                    yield break;
+
+                if (!MainItemAttachParentPending(pose))
+                    yield break;
+
+                yield return null;
+            }
+        }
+
+        /// <summary>
+        /// Same path as clicking a stored item name. Returns false when an attached main could not
+        /// resolve its workspace parent yet (caller may retry).
+        /// </summary>
+        private bool TryLoadMainItemForThumbnail(PoseGridItem pose)
+        {
+            var records = _itemDb.GetItems(pose);
+            int mainIndex = -1;
+            for (int i = 0; i < records.Count; i++)
+            {
+                if (!records[i].IsMain)
+                    continue;
+                mainIndex = i;
+                break;
+            }
+
+            if (mainIndex < 0)
+                return true;
+
+            var record = records[mainIndex];
+            if (MainItemAttachParentPending(pose, record))
+                return false;
+
+            // Match a normal Items-pane click with default transform toggles; never force-free
+            // so TreeNodeCtrl.SetParent (child under body part) still runs.
+            var options = new PoseItemLoadOptions
+            {
+                LoadPosition = true,
+                LoadRotation = true,
+                LoadScale = true,
+                ForceFreePlacement = false
+            };
+
+            LoadAssociatedItems(
+                pose,
+                new[] { mainIndex },
+                ignoreCheckboxes: true,
+                trackSpawned: _thumbCaptureSpawnedMainItems,
+                optionsOverride: options);
+            return true;
+        }
+
+        private bool MainItemAttachParentPending(PoseGridItem pose, PoseAssociatedItemRecord? record = null)
+        {
+            if (record == null)
+            {
+                if (!_itemDb.TryGetMainItem(pose, out record))
+                    return false;
+            }
+
+            if (StringEx.IsNullOrWhiteSpace(record.ParentTreePath) &&
+                StringEx.IsNullOrWhiteSpace(record.ParentObjectName))
+                return false;
+
+            OCIChar? anchor = null;
+            foreach (var c in _dataService.GetSelectedCharacters())
+            {
+                anchor = c;
+                break;
+            }
+
+            if (anchor == null)
+                return false;
+
+            // Same resolution order as PoseBrowserItemService.ResolveParentTreeNode(record).
+            if (PoseItemTreeAttach.ResolveParentTreeNode(anchor, record.ParentTreePath) != null)
+                return false;
+            if (!StringEx.IsNullOrWhiteSpace(record.ParentObjectName) &&
+                PoseItemTreeAttach.FindDescendantUnderCharacter(anchor, record.ParentObjectName.Trim()) != null)
+                return false;
+
+            return true;
+        }
+
+        private void StopThumbCaptureMainItemLoadCoroutine()
+        {
+            if (_thumbCaptureMainItemLoadCoroutine == null)
+                return;
+            StopCoroutine(_thumbCaptureMainItemLoadCoroutine);
+            _thumbCaptureMainItemLoadCoroutine = null;
+        }
+
+        private void CleanupThumbCaptureMainItems()
+        {
+            if (_thumbCaptureSpawnedMainItems.Count == 0)
+                return;
+
+            for (int i = 0; i < _thumbCaptureSpawnedMainItems.Count; i++)
+            {
+                try
+                {
+                    PoseBrowserItemService.TryDeleteWorkspaceItem(_thumbCaptureSpawnedMainItems[i]);
+                }
+                catch
+                {
+                    // ignored
+                }
+            }
+
+            _thumbCaptureSpawnedMainItems.Clear();
         }
     }
 }

@@ -25,6 +25,14 @@ namespace HS2SandboxPlugin
         /// <summary>When non-null, pose belongs to this group id (<see cref="PoseGroupDatabase"/>).</summary>
         public string? GroupId { get; set; }
 
+        /// <summary>
+        /// When set, this grid row is a link to another library pose (relative path under pose root).
+        /// <see cref="FilePath"/> points at the target file; edits apply to the original.
+        /// </summary>
+        public string? LinkTargetRelativePath { get; set; }
+
+        public bool IsPoseLink => !string.IsNullOrEmpty(LinkTargetRelativePath);
+
         // --- Render string caches (Maßnahme 4 + 9) ---
         internal string? CachedTruncatedName;
         internal float CachedTruncatedNameWidth;

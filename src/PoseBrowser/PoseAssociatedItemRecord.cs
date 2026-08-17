@@ -30,6 +30,12 @@ namespace HS2SandboxPlugin
 
         public string DisplayName { get; set; } = string.Empty;
 
+        /// <summary>
+        /// At most one stored item per pose may be main. When set, thumbnail capture can auto-load
+        /// this item for the shot and remove it afterwards.
+        /// </summary>
+        public bool IsMain { get; set; }
+
         /// <summary>Position relative to character anchor (used for free placement and as world source for attach load).</summary>
         public Vector3 LocalPosition { get; set; }
 

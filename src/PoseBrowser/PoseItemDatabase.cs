@@ -12,13 +12,14 @@ namespace HS2SandboxPlugin
     /// <summary>Pose-associated workspace items keyed by library-relative pose path (extends pose metadata, not pose binaries).</summary>
     public sealed class PoseItemDatabase
     {
-        private const int FileVersion = 5;
-        private const string TsvHeader = "HS2SANDBOX_POSE_ITEMS\t5";
+        private const int FileVersion = 6;
+        private const string TsvHeader = "HS2SANDBOX_POSE_ITEMS\t6";
         private const int ColumnCountV1 = 20;
         private const int ColumnCountV2 = 24;
         private const int ColumnCountV3 = 27;
         private const int ColumnCountV4 = 28;
-        private const int ColumnCount = 36;
+        private const int ColumnCountV5 = 36;
+        private const int ColumnCount = 37;
 
         private readonly string _poseRoot;
         private readonly string _storagePath;
@@ -109,6 +110,56 @@ namespace HS2SandboxPlugin
             return true;
         }
 
+        /// <summary>Marks <paramref name="index"/> as the sole main item for the pose, or clears main when <paramref name="isMain"/> is false.</summary>
+        public bool TrySetMainItemAt(PoseGridItem pose, int index, bool isMain)
+        {
+            string key = GetKey(pose);
+            if (string.IsNullOrEmpty(key) || !_byPosePath.TryGetValue(key, out var list))
+                return false;
+            if (index < 0 || index >= list.Count)
+                return false;
+
+            for (int i = 0; i < list.Count; i++)
+                list[i].IsMain = isMain && i == index;
+
+            SaveToDisk();
+            return true;
+        }
+
+        public bool TryGetMainItem(PoseGridItem pose, out PoseAssociatedItemRecord record)
+        {
+            record = null!;
+            string key = GetKey(pose);
+            return TryGetMainItemByKey(key, out record);
+        }
+
+        /// <summary>
+        /// Lookup main item by absolute or library-relative pose path (same keys as <see cref="GetKey"/>).
+        /// </summary>
+        public bool TryGetMainItem(string posePathOrRel, out PoseAssociatedItemRecord record)
+        {
+            record = null!;
+            string key = ResolveStorageKey(posePathOrRel);
+            return TryGetMainItemByKey(key, out record);
+        }
+
+        private bool TryGetMainItemByKey(string key, out PoseAssociatedItemRecord record)
+        {
+            record = null!;
+            if (string.IsNullOrEmpty(key) || !_byPosePath.TryGetValue(key, out var list))
+                return false;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!list[i].IsMain)
+                    continue;
+                record = list[i];
+                return true;
+            }
+
+            return false;
+        }
+
         public void OnItemPathChanged(string oldRelPath, PoseGridItem item)
         {
             string oldK = NormalizeStorageKey(oldRelPath);
@@ -153,6 +204,7 @@ namespace HS2SandboxPlugin
             AssetName = r.AssetName,
             Manifest = r.Manifest,
             DisplayName = r.DisplayName,
+            IsMain = r.IsMain,
             LocalPosition = r.LocalPosition,
             LocalRotation = r.LocalRotation,
             ItemScale = r.ItemScale,
@@ -269,6 +321,8 @@ namespace HS2SandboxPlugin
             sw.Write(r.AttachChangeRotation.z.ToString(inv));
             sw.Write('\t');
             sw.Write(r.AttachChangeRotation.w.ToString(inv));
+            sw.Write('\t');
+            sw.Write(r.IsMain ? "1" : "0");
             sw.WriteLine();
         }
 
@@ -351,12 +405,15 @@ namespace HS2SandboxPlugin
                 if (cols.Length >= ColumnCountV4)
                     record.ParentTreePath = StringEx.IsNullOrWhiteSpace(cols[27]) ? null : cols[27].Trim();
 
-                if (cols.Length >= ColumnCount)
+                if (cols.Length >= ColumnCountV5)
                 {
                     record.HasAttachChangeAmount = cols[28] == "1";
                     record.AttachChangePosition = ParseVec3(cols, 29, inv);
                     record.AttachChangeRotation = ParseQuat(cols, 32, inv);
                 }
+
+                if (cols.Length >= ColumnCount)
+                    record.IsMain = cols[36] == "1";
 
                 if (cols.Length < ColumnCountV4 && (record.ItemGroup != 0 || record.ItemCategory != 0 || record.ItemNo != 0))
                 {
@@ -384,8 +441,28 @@ namespace HS2SandboxPlugin
 
             _byPosePath.Clear();
             foreach (var kvp in temp)
+            {
+                EnsureSingleMainItem(kvp.Value);
                 _byPosePath[kvp.Key] = kvp.Value;
+            }
             return true;
+        }
+
+        private static void EnsureSingleMainItem(List<PoseAssociatedItemRecord> list)
+        {
+            int mainIndex = -1;
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!list[i].IsMain)
+                    continue;
+                if (mainIndex < 0)
+                {
+                    mainIndex = i;
+                    continue;
+                }
+
+                list[i].IsMain = false;
+            }
         }
 
         private static Vector3 ParseVec3(string[] cols, int start, IFormatProvider inv) => new Vector3(
@@ -434,22 +511,41 @@ namespace HS2SandboxPlugin
             return relPath.Replace('\\', '/').TrimStart('/');
         }
 
-        private string GetKey(PoseGridItem item)
+        private string ResolveStorageKey(string posePathOrRel)
         {
+            if (string.IsNullOrWhiteSpace(posePathOrRel))
+                return "";
+
             try
             {
-                if (string.IsNullOrEmpty(item.FilePath)) return "";
-                string full = Path.GetFullPath(item.FilePath);
+                string full = Path.IsPathRooted(posePathOrRel)
+                    ? Path.GetFullPath(posePathOrRel)
+                    : Path.GetFullPath(Path.Combine(_poseRoot, posePathOrRel.Replace('/', Path.DirectorySeparatorChar)));
+
                 if (full.Length >= _poseRoot.Length &&
                     full.StartsWith(_poseRoot, StringComparison.OrdinalIgnoreCase))
                 {
                     int i = _poseRoot.Length;
-                    if (i < full.Length && (full[i] == Path.DirectorySeparatorChar || full[i] == Path.AltDirectorySeparatorChar))
+                    if (i < full.Length &&
+                        (full[i] == Path.DirectorySeparatorChar || full[i] == Path.AltDirectorySeparatorChar))
                         i++;
                     return NormalizeStorageKey(full.Substring(i));
                 }
 
                 return NormalizeStorageKey(full);
+            }
+            catch
+            {
+                return NormalizeStorageKey(posePathOrRel);
+            }
+        }
+
+        private string GetKey(PoseGridItem item)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(item.FilePath)) return "";
+                return ResolveStorageKey(item.FilePath);
             }
             catch
             {

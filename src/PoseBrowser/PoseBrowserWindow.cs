@@ -408,6 +408,7 @@ namespace HS2SandboxPlugin
 
             string poseRoot = PathEx.Combine(UserData.Path, "studio", "pose");
             _dataService = new PoseDataService(poseRoot);
+            PoseBrowserHostService.Register(_dataService);
             _tagDb = new PoseTagDatabase(poseRoot);
             _groupDb = new PoseGroupDatabase(poseRoot);
             _itemDb = new PoseItemDatabase(poseRoot);
@@ -417,6 +418,7 @@ namespace HS2SandboxPlugin
             CreatePlaceholderTexture();
             _folderTree.Refresh();
             _optionsWindowRect = new Rect(windowRect.xMax + 6f, windowRect.y, OptionsPaneDefaultWidth, windowRect.height);
+            InitIndexPane();
             _helpWindowRect = new Rect(windowRect.xMax + 6f, windowRect.y, HelpPaneDefaultWidth, windowRect.height);
             _tagWindowRect = new Rect(windowRect.xMax + 6f, windowRect.y, TagPaneDefaultWidth, windowRect.height);
             _sortWindowRect = new Rect(windowRect.xMax + 6f, windowRect.y, SortPaneDefaultWidth, windowRect.height);
@@ -698,7 +700,7 @@ namespace HS2SandboxPlugin
 
             if (_layoutTier == PoseBrowserLayoutTier.Normal)
             {
-                bool anyDockedPane = _showOptionsPane || _showHelpPane || _showHistoryPane || IsStashDockedVisible ||
+                bool anyDockedPane = _showOptionsPane || _showIndexPane || _showHelpPane || _showHistoryPane || IsStashDockedVisible ||
                     _tagWindowPurpose != TagWindowPurpose.None || _showCharacterConfigPane || _showSortPane ||
                     _showItemAssociationPane;
                 bool layoutPass = Event.current.type == EventType.Layout;
@@ -707,6 +709,9 @@ namespace HS2SandboxPlugin
 
                 if (_showOptionsPane)
                     DrawDockedPaneWindow(OptionsWindowId, ref _optionsWindowRect, DrawOptionsWindowContent, "Pose Browser · Options", OptionsPaneDefaultWidth);
+
+                if (_showIndexPane)
+                    DrawDockedPaneWindow(IndexWindowId, ref _indexWindowRect, DrawIndexWindowContent, "Pose Browser · Index", IndexPaneDefaultWidth);
 
                 if (_showHelpPane)
                     DrawDockedPaneWindow(HelpWindowId, ref _helpWindowRect, DrawHelpWindowContent, "Pose Browser · Help", HelpPaneDefaultWidth);
@@ -793,6 +798,8 @@ namespace HS2SandboxPlugin
             float x = windowRect.xMax + DockedPaneGap;
             if (_showOptionsPane)
                 x = PlaceDockedPane(ref _optionsWindowRect, x, OptionsPaneDefaultWidth);
+            if (_showIndexPane)
+                x = PlaceDockedPane(ref _indexWindowRect, x, IndexPaneDefaultWidth);
             if (_showHelpPane)
                 x = PlaceDockedPane(ref _helpWindowRect, x, HelpPaneDefaultWidth);
             if (_showHistoryPane)
@@ -830,6 +837,8 @@ namespace HS2SandboxPlugin
 
             if (_showOptionsPane)
                 ShiftPaneX(ref _optionsWindowRect, -overflow);
+            if (_showIndexPane)
+                ShiftPaneX(ref _indexWindowRect, -overflow);
             if (_showHelpPane)
                 ShiftPaneX(ref _helpWindowRect, -overflow);
             if (_showHistoryPane)
@@ -857,6 +866,13 @@ namespace HS2SandboxPlugin
                 any = true;
                 minX = Mathf.Min(minX, _optionsWindowRect.x);
                 maxX = Mathf.Max(maxX, _optionsWindowRect.xMax);
+            }
+
+            if (_showIndexPane)
+            {
+                any = true;
+                minX = Mathf.Min(minX, _indexWindowRect.x);
+                maxX = Mathf.Max(maxX, _indexWindowRect.xMax);
             }
 
             if (_showHelpPane)
@@ -1123,7 +1139,8 @@ namespace HS2SandboxPlugin
             _showFavoritesOnly
             || !StringEx.IsNullOrWhiteSpace(_searchText)
             || _tagFiltersInclude.Count > 0
-            || _tagFiltersExclude.Count > 0;
+            || _tagFiltersExclude.Count > 0
+            || AiSearchActive;
 
         private void SelectAllMatchingDisplayResults()
         {
@@ -1522,6 +1539,7 @@ namespace HS2SandboxPlugin
 
                 CloseTagWindow();
                 _showOptionsPane = false;
+                _showIndexPane = false;
                 _showHelpPane = false;
                 _showSortPane = false;
                 _showSavePopup = false;
@@ -1797,6 +1815,9 @@ namespace HS2SandboxPlugin
 
         private string GetCompactMiniFolderCaption()
         {
+            if (_aiLinkFolderActive)
+                return (_aiLinkFolderIsTemp ? "🔗 " : "🔗 ") + _aiLinkFolderTitle +
+                       (_aiLinkFolderIsTemp ? " · temp" : "");
             if (_browseFavoritesOnly)
                 return "★ Favorites · library-wide";
             if (_viewAllPosesRecursive)
@@ -2227,10 +2248,39 @@ namespace HS2SandboxPlugin
 
         private void DrawPoseFilterBarRow()
         {
+            // Capture Enter before TextField steals/consumes focus (IMGUI quirk).
+            bool submitSearch = false;
+            var ev = Event.current;
+            bool searchFocused = GUI.GetNameOfFocusedControl() == "PoseBrowserSearch";
+            if (ev.isKey &&
+                (ev.keyCode == KeyCode.Return || ev.keyCode == KeyCode.KeypadEnter) &&
+                (ev.type == EventType.KeyDown || ev.rawType == EventType.KeyDown) &&
+                searchFocused)
+            {
+                ev.Use();
+                submitSearch = true;
+            }
+
             GUILayout.BeginHorizontal(PoseBrowserScale.H(24f));
             GUILayout.Label("Search:", PoseBrowserScale.W(46f));
+            GUI.SetNextControlName("PoseBrowserSearch");
             if (DrawSearchFieldWithClear(ref _searchText, 22f, PoseBrowserScale.MinW(120f), GUILayout.ExpandWidth(true)))
+            {
+                // Edited query invalidates stale AI allowlist (grid would show old hits).
+                if (_aiSearchEnabled && _aiSearchActive)
+                    InvalidateAiSearchAllowlist();
                 ApplyFilters();
+                // AI off: local DisplayName filter. AI on: Core search on Enter / Search button.
+            }
+
+            if (_aiSearchEnabled &&
+                GUILayout.Button(
+                    new GUIContent("⌕", "Run StudioAI search (same as Enter)"),
+                    PoseBrowserScale.W(28f),
+                    PoseBrowserScale.H(22f)))
+            {
+                submitSearch = true;
+            }
 
             GUILayout.Space(6f);
             bool newRegex = GUILayout.Toggle(_searchUseRegex, ".*", PoseBrowserScale.W(36f));
@@ -2249,6 +2299,8 @@ namespace HS2SandboxPlugin
                 ApplyFilters();
             }
 
+            GUILayout.Space(4f);
+            DrawAiToggleAndStatusInFilterBar();
             GUILayout.Space(4f);
 
             bool tagFilterPanelOpen = _tagWindowPurpose == TagWindowPurpose.FilterLibrary;
@@ -2273,11 +2325,32 @@ namespace HS2SandboxPlugin
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
 
+            if (submitSearch)
+            {
+                ApplyFilters();
+                if (_aiSearchEnabled)
+                    SubmitUnifiedAiSearch();
+            }
+
             if (!string.IsNullOrEmpty(_searchRegexError))
             {
                 var c = GUI.color;
                 GUI.color = new Color(1f, 0.5f, 0.45f);
                 GUILayout.Label(_searchRegexError);
+                GUI.color = c;
+            }
+
+            string aiStatus = BuildAiStatusLine();
+            if (!string.IsNullOrEmpty(aiStatus))
+            {
+                var c = GUI.color;
+                if (!_aiSearchEnabled)
+                    GUI.color = new Color(0.75f, 0.75f, 0.75f);
+                else if (AiSearchActive)
+                    GUI.color = new Color(0.55f, 0.85f, 1f);
+                else if (!StudioAiInterop.IsTypePresent || !StudioAiInterop.IsPluginLoaded)
+                    GUI.color = new Color(1f, 0.55f, 0.4f);
+                GUILayout.Label(aiStatus);
                 GUI.color = c;
             }
         }
@@ -2319,6 +2392,8 @@ namespace HS2SandboxPlugin
 
             if (GUILayout.Button(_showHelpPane ? "Help ▶" : "Help", PoseBrowserScale.W(56f), PoseBrowserScale.H(24f)))
                 _showHelpPane = !_showHelpPane;
+
+            DrawIndexTopBarButton();
 
             if (GUILayout.Button(_showOptionsPane ? "Options ▶" : "Options", PoseBrowserScale.W(78f), PoseBrowserScale.H(24f)))
                 _showOptionsPane = !_showOptionsPane;
@@ -3148,11 +3223,14 @@ namespace HS2SandboxPlugin
                 GUILayout.ExpandWidth(true),
                 GUILayout.ExpandHeight(true));
 
-            bool allViewSelected = !IsPickingFolderDestination && _viewAllPosesRecursive && !_browseFavoritesOnly;
+            DrawAiLinkFolderTreeRow();
+
+            bool allViewSelected = !IsPickingFolderDestination && _viewAllPosesRecursive && !_browseFavoritesOnly && !_aiLinkFolderActive;
             var allStyle = allViewSelected ? _treeNodeSelectedStyle! : _treeNodeStyle!;
             GUI.enabled = !IsPickingFolderDestination;
             if (GUILayout.Button("All poses", allStyle, PoseBrowserScale.H(22f)))
             {
+                DeactivateAiLinkFolderViewIfNeeded();
                 _viewAllPosesRecursive = true;
                 _browseFavoritesOnly = false;
                 _folderTree.SelectedNode = null;
@@ -3161,11 +3239,12 @@ namespace HS2SandboxPlugin
             }
             GUI.enabled = true;
 
-            bool favSelected = !IsPickingFolderDestination && _browseFavoritesOnly;
+            bool favSelected = !IsPickingFolderDestination && _browseFavoritesOnly && !_aiLinkFolderActive;
             var favStyle = favSelected ? _treeNodeSelectedStyle! : _treeNodeStyle!;
             GUI.enabled = !IsPickingFolderDestination;
             if (GUILayout.Button("★ Favorites", favStyle, PoseBrowserScale.H(22f)))
             {
+                DeactivateAiLinkFolderViewIfNeeded();
                 _browseFavoritesOnly = true;
                 _viewAllPosesRecursive = false;
                 _folderTree.SelectedNode = null;
@@ -3174,7 +3253,7 @@ namespace HS2SandboxPlugin
             }
             GUI.enabled = true;
 
-            bool rootOnlyNormalSelected = !IsPickingFolderDestination && !_viewAllPosesRecursive && !_browseFavoritesOnly && _folderTree.SelectedNode == null;
+            bool rootOnlyNormalSelected = !IsPickingFolderDestination && !_viewAllPosesRecursive && !_browseFavoritesOnly && !_aiLinkFolderActive && _folderTree.SelectedNode == null;
             bool rootOnlyMoveDest = IsPickingFolderDestination && !string.IsNullOrEmpty(_pendingFolderDestPath) &&
                 Path.GetFullPath(_pendingFolderDestPath).Equals(Path.GetFullPath(_folderTree.RootPath), StringComparison.OrdinalIgnoreCase);
             var rootOnlyStyle = (rootOnlyNormalSelected || rootOnlyMoveDest) ? _treeNodeSelectedStyle! : _treeNodeStyle!;
@@ -3188,6 +3267,7 @@ namespace HS2SandboxPlugin
                 }
                 else
                 {
+                    DeactivateAiLinkFolderViewIfNeeded();
                     _viewAllPosesRecursive = false;
                     _browseFavoritesOnly = false;
                     _folderTree.SelectedNode = null;
@@ -3213,7 +3293,7 @@ namespace HS2SandboxPlugin
                     GUILayout.Space(24f);
                 }
 
-                bool normalSel = !IsPickingFolderDestination && !_viewAllPosesRecursive && !_browseFavoritesOnly && _folderTree.SelectedNode == node;
+                bool normalSel = !IsPickingFolderDestination && !_viewAllPosesRecursive && !_browseFavoritesOnly && !_aiLinkFolderActive && _folderTree.SelectedNode == node;
                 bool moveDestSel = IsPickingFolderDestination && !string.IsNullOrEmpty(_pendingFolderDestPath) &&
                     Path.GetFullPath(node.FullPath).Equals(Path.GetFullPath(_pendingFolderDestPath), StringComparison.OrdinalIgnoreCase);
                 var style = (normalSel || moveDestSel) ? _treeNodeSelectedStyle! : _treeNodeStyle!;
@@ -3234,6 +3314,7 @@ namespace HS2SandboxPlugin
                     }
                     else
                     {
+                        DeactivateAiLinkFolderViewIfNeeded();
                         _viewAllPosesRecursive = false;
                         _browseFavoritesOnly = false;
                         ClearTreeFolderActionUi();
@@ -3247,7 +3328,12 @@ namespace HS2SandboxPlugin
 
             GUILayout.EndScrollView();
 
-            if (showFolderFooter && ((!_viewAllPosesRecursive && !_browseFavoritesOnly) || IsPickingFolderDestination))
+            if (showFolderFooter && _aiLinkFolderActive && _aiLinkFolderIsTemp && !IsPickingFolderDestination)
+            {
+                GUILayout.Space(6f);
+                DrawAiLinkFolderActions();
+            }
+            else if (showFolderFooter && ((!_viewAllPosesRecursive && !_browseFavoritesOnly && !_aiLinkFolderActive) || IsPickingFolderDestination))
             {
                 GUILayout.Space(6f);
                 DrawTreeFolderActions();
@@ -4110,7 +4196,7 @@ namespace HS2SandboxPlugin
 
             if (Event.current.type == EventType.Repaint)
             {
-                string label = item.DisplayName;
+                string label = item.IsPoseLink ? "↗ " + item.DisplayName : item.DisplayName;
                 var starStyle = _favoriteStyle!;
                 var nameStyle = favoriteCard ? _favoriteCardNameStyle! : _poseCardNameStyle!;
                 string shownName = GetCachedTruncatedName(item, label, nameStyle, nameW);
@@ -4432,6 +4518,16 @@ namespace HS2SandboxPlugin
                 poseBar.AddButton("Thumbnails…", barBtnH, barBtnMinW,
                     () => StartThumbnailCapture(librarySelected));
 
+                if (StudioAiInterop.IsTypePresent)
+                {
+                    poseBar.AddButton(
+                        StudioAiInterop.IsIndexBusy ? "Indexing…" : "Index AI",
+                        barBtnH,
+                        barBtnMinW,
+                        () => TriggerIndexSelection(librarySelected),
+                        enabled: !StudioAiInterop.IsIndexBusy);
+                }
+
                 DrawMultiCharacterApplyButton(barBtnH, barBtnMinW, poseBar);
                 poseBar.End();
 
@@ -4447,38 +4543,60 @@ namespace HS2SandboxPlugin
                 fileBar.AddButton("Export…", barBtnH, barBtnMinW,
                     ExportSelectedPosesToDisk, enabled: !blockedGrouped);
 
+                bool anyLinks = librarySelected.Any(i => i.IsPoseLink);
+                bool allLinks = librarySelected.Count > 0 && librarySelected.All(i => i.IsPoseLink);
+                bool canDuplicateHere = allLinks && IsCurrentPermanentLinkFolder(out _);
+
+                if (canDuplicateHere)
+                {
+                    fileBar.AddButton("Duplicate here", barBtnH, barBtnMinW,
+                        () => DuplicateLinksHere(librarySelected));
+                }
+
+                if (anyLinks)
+                {
+                    fileBar.AddButton("Remove link", barBtnH, barBtnMinW,
+                        () => RemoveSelectedPoseLinks(librarySelected.Where(i => i.IsPoseLink).ToList()));
+                }
+
                 fileBar.AddButton("Move to folder…", barBtnH, barBtnMinW,
-                    () => BeginFolderOpForPoses(PendingFolderOperation.MovePoses), enabled: !blockedGrouped);
+                    () => BeginFolderOpForPoses(PendingFolderOperation.MovePoses),
+                    enabled: !blockedGrouped && !allLinks);
 
                 fileBar.AddButton("Copy to folder…", barBtnH, barBtnMinW,
                     () => BeginFolderOpForPoses(PendingFolderOperation.CopyPoses), enabled: !blockedGrouped);
 
                 fileBar.AddButton("Delete…", barBtnH, 88f,
-                    () => _showDeletePosesConfirm = true);
+                    () => _showDeletePosesConfirm = true,
+                    enabled: !allLinks);
 
                 fileBar.End();
 
                 if (_showDeletePosesConfirm)
                 {
                     GUILayout.Space(4f);
+                    var toDelete = librarySelected.Where(i => !i.IsPoseLink).ToList();
                     GUILayout.Label(
-                        $"Permanently delete {librarySelected.Count} pose file(s)? Each file is copied to !_AutoBackup first.",
+                        $"Permanently delete {toDelete.Count} pose file(s)? Each file is copied to !_AutoBackup first.",
                         PoseBrowserScale.H(36f));
                     GUILayout.BeginHorizontal();
                     if (GUILayout.Button("Confirm delete", PoseBrowserScale.H(26f), PoseBrowserScale.MinW(120f)))
                     {
-                        foreach (var it in librarySelected)
+                        foreach (var it in toDelete)
                         {
                             if (it.Thumbnail != null)
                                 Destroy(it.Thumbnail);
                         }
-                        foreach (var it in librarySelected)
+                        foreach (var it in toDelete)
                         {
                             _groupDb.RemoveItem(it);
                             _itemDb.RemovePoseKey(it.RelativePath(_dataService.PoseRootPath));
                         }
-                        NotifyLibraryCachePosesDeleted(librarySelected);
-                        _dataService.DeletePoseFiles(librarySelected, _tagDb);
+                        NotifyLibraryCachePosesDeleted(toDelete);
+                        _dataService.DeletePoseFiles(toDelete, _tagDb);
+                        var linksOnly = librarySelected.Where(i => i.IsPoseLink).ToList();
+                        if (linksOnly.Count > 0)
+                            RemoveSelectedPoseLinks(linksOnly);
                         _showDeletePosesConfirm = false;
                         ReloadCurrentView();
                     }
@@ -5074,6 +5192,7 @@ namespace HS2SandboxPlugin
             StopThumbnailLoading();
             _viewAllPosesRecursive = false;
             _browseFavoritesOnly = false;
+            _aiLinkFolderActive = false;
             _allItems = _dataService.LoadPosesFromFolder(path);
             foreach (var item in _allItems)
                 _tagDb.ApplyToItem(item);
@@ -5139,7 +5258,9 @@ namespace HS2SandboxPlugin
 
         private void ReloadCurrentView()
         {
-            if (_browseFavoritesOnly)
+            if (_aiLinkFolderActive && _aiLinkFolderIsTemp)
+                ActivateAiLinkFolderView();
+            else if (_browseFavoritesOnly)
                 LoadFavoritePosesFromTreeRoot();
             else if (_viewAllPosesRecursive)
                 LoadAllPosesFromTreeRoot();
@@ -5302,12 +5423,25 @@ namespace HS2SandboxPlugin
 
         private void StartThumbnailCapture(List<PoseGridItem> items)
         {
+            CleanupThumbCaptureMainItems();
+            _thumbCapture.ShowLoadMainItemOption = true;
+            _thumbCapture.OnLoadMainItemChanged = OnThumbCaptureLoadMainItemChanged;
             _thumbCapture.StartCapture(
                 this,
                 items,
-                onApplyItem: ApplyPoseToSelectedWithUsage,
+                onApplyItem: ApplyPoseForThumbnailCapture,
                 onCaptured: CommitCapturedThumbnail,
-                onComplete: () => { });
+                onComplete: () => { },
+                onTempCleanup: CleanupThumbCaptureMainItems,
+                onSessionEnd: EndLibraryThumbnailCaptureSession);
+        }
+
+        private void EndLibraryThumbnailCaptureSession()
+        {
+            StopThumbCaptureMainItemLoadCoroutine();
+            _thumbCapture.ShowLoadMainItemOption = false;
+            _thumbCapture.OnLoadMainItemChanged = null;
+            CleanupThumbCaptureMainItems();
         }
 
         private void CommitCapturedThumbnail(PoseGridItem item, byte[] pngBytes)
@@ -5650,6 +5784,7 @@ namespace HS2SandboxPlugin
             GUILayout.Label("<b>Grid — search & selection</b>", rich);
             GUILayout.Label(
                 "• <b>Search</b> (above selection buttons) — filter by name/path. <b>.*</b> = case-insensitive regex (bad patterns show in red).\n" +
+                "• <b>AI</b> (row under Search) — StudioAI semantic/FTS query; filters the grid to matching indexed poses (requires StudioAI plugin + Core).\n" +
                 "• <b>★</b> — only favorites. <b>Tags</b> — docked filter window. <b>Sort</b> — docked sort panel.\n" +
                 "• <b>Solo</b> / <b>▦ Group</b> / <b>▦ Pose</b> / <b>All</b> / <b>Invert</b> / <b>None</b> — bulk checkbox selection in the current view.",
                 rich);
@@ -5768,9 +5903,9 @@ namespace HS2SandboxPlugin
             GUILayout.Label(
                 "Select <b>exactly one</b> library pose, then <b>Items</b> in the bottom bar. The docked pane links Studio <b>workspace items</b> (props, accessories, etc.) to that pose.\n\n" +
                 "<b>Add</b> — select <b>one character</b> in Studio and one or more <b>workspace items</b> (tree or guide). The label above <b>Add selected item(s)</b> lists what will be registered. Layout is saved relative to that character (anchor position/rotation, object scale, body height).\n\n" +
-                "<b>Stored items</b> — each row: <b>☑</b> include in bulk load, <b>name button</b> loads that entry, <b>✎</b> rename label, <b>X</b> remove from the pose. Names in <b>bold</b> match an item currently selected in Studio (still a button).\n\n" +
+                "<b>Stored items</b> — each row: <b>☑</b> include in bulk load, <b>name button</b> loads that entry, <b>★/☆</b> mark the main item for thumbnail capture (one per pose), <b>✎</b> rename label, <b>X</b> remove from the pose. Names in <b>bold</b> match an item currently selected in Studio (still a button).\n\n" +
                 "<b>Load options</b> — toggle <b>Position</b>, <b>Rotation</b>, <b>Scale</b> independently. <b>Load as free</b> spawns without workspace tree parenting even when the item was saved on a body part (same world layout, scaled with the character).\n\n" +
-                "<b>Load Selection</b> / <b>Load All</b> — need one Studio character; unchecked rows are skipped. Items respawn from the catalog (bundle paths in <b>pose_items.tsv</b> v5). Attached items restore workspace tree parenting when not loading as free.\n\n" +
+                "<b>Load Selection</b> / <b>Load All</b> — need one Studio character; unchecked rows are skipped. Items respawn from the catalog (bundle paths in <b>pose_items.tsv</b> v6). Attached items restore workspace tree parenting when not loading as free.\n\n" +
                 "⚠ Yellow banner if the selected character does not have this pose applied (save/load still allowed). Orange ⚠ on a row = warning from the last load (e.g. body part missing). Data: <b>pose_items.tsv</b> in Sandbox config.",
                 rich);
 
@@ -6049,6 +6184,8 @@ namespace HS2SandboxPlugin
             GUILayout.Space(14f);
             DrawHotkeyOptionsSection(wrap);
 
+            DrawStudioAiDebugOptionsSection(wrap);
+
             GUILayout.Space(12f);
             DrawPoseFileRepairSection();
 
@@ -6181,6 +6318,7 @@ namespace HS2SandboxPlugin
                     {
                         CloseTagWindow();
                         _showOptionsPane = false;
+                        _showIndexPane = false;
                         _showHelpPane = false;
                         _showSortPane = false;
                         _showCharacterConfigPane = false;

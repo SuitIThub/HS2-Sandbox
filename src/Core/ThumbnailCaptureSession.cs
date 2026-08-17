@@ -38,6 +38,8 @@ namespace HS2SandboxPlugin
         private Action? _onComplete;
         private Action<T>? _onApplyItem;
         private Action<float>? _onPrepareCapture;
+        private Action? _onTempCleanup;
+        private Action? _onSessionEnd;
         private Action? _onGroupSetup;
         private Action<int>? _onGroupFocusIndex;
         private Action? _onGroupCleanup;
@@ -52,6 +54,11 @@ namespace HS2SandboxPlugin
         protected abstract float ScalePx(float value);
         protected abstract float AutoCaptureDelaySeconds();
 
+        /// <summary>Optional extra controls drawn above the Capture/Skip row (height must match layout).</summary>
+        protected virtual float ExtraOverlayControlsHeight() => 0f;
+
+        protected virtual void DrawExtraOverlayControls() { }
+
         /// <summary>Grab the given screen-space rect from the camera and return it as a (already sized) texture. Caller destroys it.</summary>
         protected abstract Texture2D CaptureScreenArea(Camera camera, Rect screenRect);
 
@@ -61,7 +68,9 @@ namespace HS2SandboxPlugin
             Action<T> onApplyItem,
             Action<T, byte[]> onCaptured,
             Action onComplete,
-            Action<float>? onPrepareCapture = null)
+            Action<float>? onPrepareCapture = null,
+            Action? onTempCleanup = null,
+            Action? onSessionEnd = null)
         {
             if (items.Count == 0)
                 return;
@@ -72,6 +81,8 @@ namespace HS2SandboxPlugin
             _onCaptured = onCaptured;
             _onComplete = onComplete;
             _onPrepareCapture = onPrepareCapture;
+            _onTempCleanup = onTempCleanup;
+            _onSessionEnd = onSessionEnd;
             _onGroupSetup = null;
             _onGroupFocusIndex = null;
             _onGroupCleanup = null;
@@ -105,9 +116,11 @@ namespace HS2SandboxPlugin
             _onCaptured = onCaptured;
             _onComplete = onComplete;
             _onPrepareCapture = null;
+            _onTempCleanup = null;
             _onGroupSetup = onGroupSetup;
             _onGroupFocusIndex = onGroupFocusIndex;
             _onGroupCleanup = onGroupCleanup;
+            _onSessionEnd = null;
             _groupCaptureMode = true;
             TotalCount = items.Count;
             CurrentIndex = 0;
@@ -139,6 +152,8 @@ namespace HS2SandboxPlugin
             _activeCoroutine = null;
             if (_groupCaptureMode)
                 _onGroupCleanup?.Invoke();
+            InvokeTempCleanup();
+            InvokeSessionEnd();
             ResetSession();
         }
 
@@ -150,6 +165,8 @@ namespace HS2SandboxPlugin
             _queue = null;
             _onApplyItem = null;
             _onPrepareCapture = null;
+            _onTempCleanup = null;
+            _onSessionEnd = null;
             _onGroupSetup = null;
             _onGroupFocusIndex = null;
             _onGroupCleanup = null;
@@ -212,9 +229,14 @@ namespace HS2SandboxPlugin
         {
             if (!IsActive)
                 return;
+            InvokeTempCleanup();
             CurrentIndex++;
             ApplyCurrent();
         }
+
+        private void InvokeTempCleanup() => _onTempCleanup?.Invoke();
+
+        private void InvokeSessionEnd() => _onSessionEnd?.Invoke();
 
         private void DoCapture()
         {
@@ -254,6 +276,7 @@ namespace HS2SandboxPlugin
                 IsCapturing = false;
             }
 
+            InvokeTempCleanup();
             CurrentIndex++;
             ApplyCurrent();
         }
@@ -262,6 +285,8 @@ namespace HS2SandboxPlugin
         {
             if (_groupCaptureMode)
                 _onGroupCleanup?.Invoke();
+            InvokeTempCleanup();
+            InvokeSessionEnd();
             ResetSession();
             _onComplete?.Invoke();
         }
@@ -295,7 +320,8 @@ namespace HS2SandboxPlugin
             float padV = ScalePx(7f);
             bool showProgress = SupportsCaptureProgress;
             float sliderH = showProgress ? ScalePx(22f) : 0f;
-            float panelH = padV + labelH + sliderH + btnH + padV;
+            float extraH = ExtraOverlayControlsHeight();
+            float panelH = padV + labelH + sliderH + extraH + btnH + padV;
             float panelW = Mathf.Min(ScalePx(Mode == CaptureMode.Manual ? 420f : 300f), Screen.width - 16f);
 
             float panelX = CaptureRect.center.x - panelW * 0.5f;
@@ -346,6 +372,9 @@ namespace HS2SandboxPlugin
                 }
                 GUILayout.EndHorizontal();
             }
+
+            if (extraH > 0f)
+                DrawExtraOverlayControls();
 
             GUILayout.BeginHorizontal();
             if (Mode == CaptureMode.Manual)
