@@ -41,6 +41,8 @@ namespace HS2SandboxPlugin
         private bool _autoscrollDuringRun = true;
         // Debug mode: when on, the run auto-pauses after every executed command. Can be toggled live during a run.
         private bool _debugMode;
+        /// <summary>When true, Display windows keep drawing after the Timeline window is closed (until the run ends).</summary>
+        private bool _keepDisplaysWhenHidden;
         private Rect _variablesWindowRect;
         private Vector2 _variablesWinResizeDelta;
         private bool _variablesWinResizing;
@@ -53,11 +55,11 @@ namespace HS2SandboxPlugin
         private string _newVarName = "";
         private string _newVarValue = "";
         private bool _newVarBool;
-        private readonly List<string> _newVarList = new List<string>();
-        private readonly Dictionary<string, string> _newVarDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<TimelineListEntry> _newVarList = new List<TimelineListEntry>();
+        private readonly List<TimelineDictEntry> _newVarDict = new List<TimelineDictEntry>();
         private bool _listEditorOpen;
-        private string _listEditorText = "";
-        private Action<string[]>? _listEditorOnApply;
+        private readonly List<TimelineListEntry> _listEditorItems = new List<TimelineListEntry>();
+        private Action<List<TimelineListEntry>>? _listEditorOnApply;
         private Rect _listEditorWindowRect;
         private const int ListEditorWindowID = SandboxImguiWindowIds.Timeline.ListEditor;
         /// <summary>Max height of the text viewport (scroll area), not the whole window. GUILayout.MaxHeight on GUILayout.Window does not cap expanding TextAreas.</summary>
@@ -65,8 +67,8 @@ namespace HS2SandboxPlugin
         private Vector2 _listEditorScrollPosition;
         private Vector2 _dictEditorScrollPosition;
         private bool _dictEditorOpen;
-        private string _dictEditorText = "";
-        private Action<Dictionary<string, string>>? _dictEditorOnApply;
+        private readonly List<TimelineDictEntry> _dictEditorItems = new List<TimelineDictEntry>();
+        private Action<List<TimelineDictEntry>>? _dictEditorOnApply;
         private Rect _dictEditorWindowRect;
         private const int DictEditorWindowID = SandboxImguiWindowIds.Timeline.DictEditor;
         // ── Persistent variables ─────────────────────────────────────────────
@@ -82,8 +84,8 @@ namespace HS2SandboxPlugin
         private string _newPVarName = "";
         private string _newPVarValue = "";
         private bool _newPVarBool;
-        private readonly List<string> _newPVarList = new List<string>();
-        private readonly Dictionary<string, string> _newPVarDict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly List<TimelineListEntry> _newPVarList = new List<TimelineListEntry>();
+        private readonly List<TimelineDictEntry> _newPVarDict = new List<TimelineDictEntry>();
         private bool _persistentVarsDirty;
         private float _persistentVarsDirtyTime;
         private const float PersistentVarsSaveDelay = 3f;
@@ -110,6 +112,9 @@ namespace HS2SandboxPlugin
             public Vector2 PendingResizeDelta;
             public bool PendingClose;
             public bool Pinned; // when true, Rect is persisted per variable name across runs/sessions
+            /// <summary>When true, <see cref="CustomValue"/> is shown instead of the live variable / override token.</summary>
+            public bool UseCustomValue;
+            public string CustomValue = "";
         }
 
         private readonly List<DisplayWindowState> _displayWindows = new();
@@ -157,6 +162,7 @@ namespace HS2SandboxPlugin
             // Studio (teal/cyan)
             ["pose_library"] = new Color(0.35f, 0.8f, 0.75f),
             ["clothing_state"] = new Color(0.4f, 0.75f, 0.7f),
+            ["line_of_sight"] = new Color(0.38f, 0.82f, 0.78f),
             ["accessory_state"] = new Color(0.45f, 0.78f, 0.72f),
             ["gdc_wardrobe_state"] = new Color(0.5f, 0.8f, 0.74f),
             ["screenshot"] = new Color(0.42f, 0.7f, 0.72f),
@@ -218,6 +224,8 @@ namespace HS2SandboxPlugin
 
         /// <summary>Representative typeId per category for category color (same order as CategoryNames).</summary>
         private static readonly string[] CategoryRepresentativeTypeIds = { "start_tracking", "wait_empty_screenshots", "set_source_path", "simulate_key", "vnge_scene_next", "pose_library", "screenshot", "set", "set_list", "checkpoint", "pause", "video_record", "outfit_rotate", "pose_apply", "sub_timeline" };
+        private static readonly GUIContent DebugToggleContent = new GUIContent("Debug", "Auto-pause after every command (step through the run). Can be toggled while running.");
+        private static readonly GUIContent KeepDisplaysToggleContent = new GUIContent("Keep DSP", "Keep display windows visible when the Timeline window is closed");
 
         private static Color GetCategoryColor(int categoryIndex)
         {
@@ -274,6 +282,7 @@ namespace HS2SandboxPlugin
         {
             // Must run before Start: if Start throws (e.g. API client), we still need a valid list for DrawWindow/Update.
             _activeCommands = _commands;
+            InitInlineDrawCallbacks();
             WebOnEnable();
         }
 
@@ -293,6 +302,29 @@ namespace HS2SandboxPlugin
             LoadTimeline();
             LoadPersistentVars();
             LoadPinnedDisplayRects();
+            InitInlineDrawCallbacks();
+        }
+
+        private void InitInlineDrawCallbacks()
+        {
+            _inlineDrawCtx.OpenListEditor = (getValues, setValues) =>
+            {
+                OpenListEditorAt(
+                    new Rect(windowRect.xMin + 20f, windowRect.yMin + 40f, 360f, 320f),
+                    getValues(),
+                    items =>
+                    {
+                        setValues(items);
+                        SaveTimeline();
+                    });
+            };
+            _inlineDrawCtx.OpenSubTimeline = sub => { if (sub != null) _pendingOpenSubTimeline = sub; };
+            _inlineDrawCtx.OnSubTimelineTitleCommitted = TryResolveSubTimelineTemplateByTitle;
+            _inlineDrawCtx.RecordMouse = () =>
+            {
+                if (_recordMouseTarget != null)
+                    StartRecordMouse(_recordMouseTarget);
+            };
         }
 
         private const float WindowMinWidth = 676f;
@@ -300,19 +332,21 @@ namespace HS2SandboxPlugin
         private const float WindowMinHeight = 280f;
         private const float WindowMaxHeight = 1300f;
 
-        // Layout heights (must match DrawWindowContent order: toolbar → space → control row → space → scroll → space → close)
+        // Layout heights (must match DrawWindowContent order: toolbar → space → control row → space → checkbox row → space → scroll → space → close)
         /// <summary>Toolbar row: matches <c>btnH</c> (28) — horizontal row height is max of children.</summary>
         private const float ToolbarRowHeight = 28f;
         private const float SpaceAfterToolbar = 6f;
         private const float ControlRowHeight = 26f;
         private const float SpaceAfterControlRow = 6f;
+        private const float CheckboxRowHeight = 26f;
+        private const float SpaceAfterCheckboxRow = 6f;
         private const float SpaceBeforeClose = 6f;
         /// <summary>Must match <c>GUILayout.Button("Close", GUILayout.Height(24))</c>.</summary>
         private const float CloseButtonHeight = 24f;
         /// <summary>Extra px added to auto-sized outer height so IMGUI/scroll rounding doesn’t clip the last row.</summary>
         private const float LayoutHeightSafetyMargin = 8f;
         /// <summary>Height of everything except the scroll list (toolbar…close + gaps). Not window title/border.</summary>
-        private const float LayoutFixedHeight = ToolbarRowHeight + SpaceAfterToolbar + ControlRowHeight + SpaceAfterControlRow + SpaceBeforeClose + CloseButtonHeight;
+        private const float LayoutFixedHeight = ToolbarRowHeight + SpaceAfterToolbar + ControlRowHeight + SpaceAfterControlRow + CheckboxRowHeight + SpaceAfterCheckboxRow + SpaceBeforeClose + CloseButtonHeight;
         /// <summary>Cached window chrome (read in DrawWindow). <c>windowRect.height</c> is outer; client = outer − top − bottom.</summary>
         private float _windowTopInsetCached = 20f;
         private float _windowBottomInsetCached = 8f;
@@ -396,6 +430,51 @@ namespace HS2SandboxPlugin
             return rowTopY + h * 0.5f;
         }
 
+        /// <summary>
+        /// Height of N skipped command rows when replaced by a single <c>GUILayout.Space</c>.
+        /// Matches <see cref="ScrollListContentHeight"/>: each row is a 0-height box plus a
+        /// <see cref="ListRowHeight"/> vertical, with spacing between every child.
+        /// </summary>
+        private static float SkippedRowsSpacerHeight(int skippedRowCount)
+        {
+            if (skippedRowCount <= 0) return 0f;
+            float sp = GetVerticalGroupSpacing();
+            return skippedRowCount * ListRowHeight + (2 * skippedRowCount - 1) * sp;
+        }
+
+        private static void GetVisibleRowRange(int totalRows, float scrollY, float viewportH, out int first, out int last)
+        {
+            first = 0;
+            last = totalRows - 1;
+            if (totalRows <= 0) return;
+            float stride = ListRowHeight + 2f * GetVerticalGroupSpacing();
+            if (stride < 1f) stride = 1f;
+            float viewH = Mathf.Max(1f, viewportH);
+            first = Mathf.Clamp(Mathf.FloorToInt(scrollY / stride), 0, totalRows - 1);
+            last = Mathf.Clamp(Mathf.FloorToInt((scrollY + viewH) / stride), 0, totalRows - 1);
+            first = Mathf.Max(0, first - 1);
+            last = Mathf.Min(totalRows - 1, last + 1);
+        }
+
+        private static string GetRowNumberLabel(int oneBased)
+        {
+            while (RowNumberLabels.Count < oneBased)
+                RowNumberLabels.Add((RowNumberLabels.Count + 1).ToString() + ".");
+            return RowNumberLabels[oneBased - 1];
+        }
+
+        private static GUIStyle GetBackTitleStyle()
+        {
+            if (_backTitleStyle != null) return _backTitleStyle;
+            _backTitleStyle = new GUIStyle(GuiSkinHelper.SafeLabelStyle())
+            {
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleLeft,
+                fontSize = 13
+            };
+            return _backTitleStyle;
+        }
+
         private void OnDisable()
         {
             SaveTimeline();
@@ -411,8 +490,16 @@ namespace HS2SandboxPlugin
             }
         }
 
+        /// <summary>
+        /// Keep IMGUI drawing alive after Close so Display windows can stay on screen (and appear
+        /// mid-run) while the Timeline window itself is hidden.
+        /// </summary>
+        public override bool ShouldDrawWhileHidden =>
+            _keepDisplaysWhenHidden && (_isRunning || _displayWindows.Count > 0);
+
         public override void DrawWindow()
         {
+            const float margin = 8f;
             if (isVisible)
             {
                 _activeCommands ??= _commands;
@@ -433,8 +520,6 @@ namespace HS2SandboxPlugin
                 windowRect.width = Mathf.Clamp(windowRect.width, WindowMinWidth, WindowMaxWidth);
                 // Snap to computed height so GUILayout return value can't oscillate frame-to-frame
                 windowRect.height = desiredHeight;
-                // Clamp position so window stays on screen
-                float margin = 8f;
                 windowRect.x = Mathf.Clamp(windowRect.x, margin, Mathf.Max(margin, Screen.width - windowRect.width - margin));
                 windowRect.y = Mathf.Clamp(windowRect.y, margin, Mathf.Max(margin, Screen.height - windowRect.height - margin));
 
@@ -451,7 +536,7 @@ namespace HS2SandboxPlugin
                 if (_listEditorOpen)
                 {
                     _listEditorWindowRect = GUILayout.Window(ListEditorWindowID, _listEditorWindowRect, DrawListEditorWindowContent, "Edit list",
-                        GUILayout.MinWidth(300f), GUILayout.MinHeight(200f), GUILayout.MaxHeight(ListOrDictEditorMaxHeightPx));
+                    GUILayout.MinWidth(360f), GUILayout.MinHeight(200f), GUILayout.MaxHeight(ListOrDictEditorMaxHeightPx));
                     _listEditorWindowRect.x = Mathf.Clamp(_listEditorWindowRect.x, margin, Mathf.Max(margin, Screen.width - _listEditorWindowRect.width - margin));
                     _listEditorWindowRect.y = Mathf.Clamp(_listEditorWindowRect.y, margin, Mathf.Max(margin, Screen.height - _listEditorWindowRect.height - margin));
                 }
@@ -459,7 +544,7 @@ namespace HS2SandboxPlugin
                 if (_dictEditorOpen)
                 {
                     _dictEditorWindowRect = GUILayout.Window(DictEditorWindowID, _dictEditorWindowRect, DrawDictEditorWindowContent, "Edit dict",
-                        GUILayout.MinWidth(300f), GUILayout.MinHeight(200f), GUILayout.MaxHeight(ListOrDictEditorMaxHeightPx));
+                    GUILayout.MinWidth(400f), GUILayout.MinHeight(200f), GUILayout.MaxHeight(ListOrDictEditorMaxHeightPx));
                     _dictEditorWindowRect.x = Mathf.Clamp(_dictEditorWindowRect.x, margin, Mathf.Max(margin, Screen.width - _dictEditorWindowRect.width - margin));
                     _dictEditorWindowRect.y = Mathf.Clamp(_dictEditorWindowRect.y, margin, Mathf.Max(margin, Screen.height - _dictEditorWindowRect.height - margin));
                 }
@@ -481,9 +566,10 @@ namespace HS2SandboxPlugin
                     _categoryWindowRect.x = windowRect.xMin + 10f;
                     _categoryWindowRect.y = windowRect.yMin + 40f;
                 }
-
-                DrawDisplayWindows(margin);
             }
+
+            if (isVisible || _keepDisplaysWhenHidden)
+                DrawDisplayWindows(margin);
         }
 
         private void DrawCategoryWindowContent(int id)
@@ -506,14 +592,23 @@ namespace HS2SandboxPlugin
 
         // ── Display windows (variable value popups opened by Display commands) ──
 
-        /// <summary>Opens a value window for the given variable, unless one already exists for it (dedup by name).</summary>
-        private void OpenDisplayWindow(string variableName)
+        /// <summary>
+        /// Opens a value window for the given variable, or updates an existing one.
+        /// <paramref name="customValue"/> non-null freezes that text in the window;
+        /// <c>null</c> shows the live variable (and clears a previous custom override).
+        /// </summary>
+        private void OpenDisplayWindow(string variableName, string? customValue)
         {
             string name = (variableName ?? "").Trim();
             if (string.IsNullOrEmpty(name)) return;
-            foreach (var w in _displayWindows)
-                if (string.Equals(w.VariableName, name, StringComparison.Ordinal))
-                    return; // already open
+            foreach (var existing in _displayWindows)
+            {
+                if (!string.Equals(existing.VariableName, name, StringComparison.Ordinal))
+                    continue;
+                existing.UseCustomValue = customValue != null;
+                existing.CustomValue = customValue ?? "";
+                return;
+            }
 
             // Pinned windows reopen at their saved position/size; others cascade from a default spot.
             bool pinned = _pinnedDisplayRects.TryGetValue(name, out Rect savedRect);
@@ -534,7 +629,9 @@ namespace HS2SandboxPlugin
                 WindowId = AllocDisplayWindowId(),
                 VariableName = name,
                 Rect = rect,
-                Pinned = pinned
+                Pinned = pinned,
+                UseCustomValue = customValue != null,
+                CustomValue = customValue ?? ""
             });
         }
 
@@ -564,20 +661,24 @@ namespace HS2SandboxPlugin
         }
 
         /// <summary>
-        /// Resolves what a Display window shows: an override token (e.g. <c>%TIME</c>) computes its own
-        /// label + value; otherwise the label is the variable name and the value is read live from the run.
+        /// Resolves what a Display window shows: a custom override from a Display command, else an override
+        /// token (e.g. <c>%TIME</c>), else the variable name and its live value from the run.
         /// </summary>
-        private void ResolveDisplay(string name, out string label, out string value)
+        private void ResolveDisplay(DisplayWindowState w, out string label, out string value)
         {
-            string key = (name ?? "").Trim();
+            string key = (w.VariableName ?? "").Trim();
             var ov = DisplayOverrides.Get(key);
+            label = ov != null ? ov.Label : key;
+            if (w.UseCustomValue)
+            {
+                value = w.CustomValue ?? "";
+                return;
+            }
             if (ov != null)
             {
-                label = ov.Label;
                 value = ov.GetValue(new DisplayOverrideContext { ElapsedSeconds = GetCurrentRunElapsedSeconds() });
                 return;
             }
-            label = key;
             value = ReadDisplayValue(key);
         }
 
@@ -719,7 +820,7 @@ namespace HS2SandboxPlugin
                 MarkPinnedDisplayDirty();
             }
 
-            ResolveDisplay(w.VariableName, out string dispLabel, out string dispValue);
+            ResolveDisplay(w, out string dispLabel, out string dispValue);
             GUILayout.BeginArea(new Rect(8f, 24f, Mathf.Max(1f, w.Rect.width - 16f), Mathf.Max(1f, w.Rect.height - 48f)));
             GUILayout.Label(dispLabel, GetDisplayNameStyle(), GUILayout.ExpandWidth(true));
             GUILayout.FlexibleSpace();
@@ -742,53 +843,152 @@ namespace HS2SandboxPlugin
         /// <summary>Height of the scroll view that contains the multiline editor; enforces <see cref="ListOrDictEditorMaxHeightPx"/>.</summary>
         private float GetListDictEditorTextScrollHeight()
         {
-            const float reservedForLabelButtonsAndPadding = 100f;
+            const float reservedForLabelButtonsAndPadding = 140f;
             float maxScroll = Mathf.Min(ListOrDictEditorMaxHeightPx, Screen.height - 48f) - reservedForLabelButtonsAndPadding;
             return Mathf.Max(120f, maxScroll);
+        }
+
+        private void OpenListEditorAt(Rect rect, IEnumerable<TimelineListEntry> items, Action<List<TimelineListEntry>> onApply)
+        {
+            _listEditorItems.Clear();
+            if (items != null)
+            {
+                foreach (var e in items)
+                    _listEditorItems.Add(e);
+            }
+            _listEditorOnApply = onApply;
+            _listEditorWindowRect = rect;
+            _listEditorOpen = true;
+        }
+
+        private void OpenDictEditorAt(Rect rect, IEnumerable<TimelineDictEntry> items, Action<List<TimelineDictEntry>> onApply)
+        {
+            _dictEditorItems.Clear();
+            if (items != null)
+            {
+                foreach (var e in items)
+                    _dictEditorItems.Add(e);
+            }
+            _dictEditorOnApply = onApply;
+            _dictEditorWindowRect = rect;
+            _dictEditorOpen = true;
         }
 
         private void DrawListEditorWindowContent(int id)
         {
             GUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            GUILayout.Label("One value per line:", GUILayout.ExpandWidth(false));
+            GUILayout.Label("Unchecked items stay in the list but are ignored by the timeline.", GUILayout.ExpandWidth(true));
             _listEditorScrollPosition = GUILayout.BeginScrollView(_listEditorScrollPosition, GUILayout.ExpandWidth(true), GUILayout.Height(GetListDictEditorTextScrollHeight()));
-            _listEditorText = GUILayout.TextArea(_listEditorText ?? "", GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            if (_listEditorItems.Count == 0)
+                GUILayout.Label("(empty)", GUILayout.ExpandWidth(false));
+            int removeAt = -1;
+            for (int i = 0; i < _listEditorItems.Count; i++)
+            {
+                GUILayout.BeginHorizontal();
+                bool enabled = GUILayout.Toggle(_listEditorItems[i].Enabled, GUIContent.none, GUILayout.Width(18));
+                Color prev = GUI.color;
+                if (!enabled) GUI.color = new Color(1f, 1f, 1f, 0.55f);
+                string text = GUILayout.TextField(_listEditorItems[i].Value ?? "", GUILayout.ExpandWidth(true));
+                GUI.color = prev;
+                if (enabled != _listEditorItems[i].Enabled || text != (_listEditorItems[i].Value ?? ""))
+                    _listEditorItems[i] = new TimelineListEntry(text, enabled);
+                if (GUILayout.Button("X", GUILayout.Width(22)))
+                    removeAt = i;
+                GUILayout.EndHorizontal();
+            }
+            if (removeAt >= 0)
+                _listEditorItems.RemoveAt(removeAt);
             GUILayout.EndScrollView();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Add", GUILayout.Width(50)))
+                _listEditorItems.Add(new TimelineListEntry("", true));
+            if (GUILayout.Button("All", GUILayout.Width(40)))
+                SetListEditorEnabled(true);
+            if (GUILayout.Button("None", GUILayout.Width(44)))
+                SetListEditorEnabled(false);
+            if (GUILayout.Button("Paste", GUILayout.Width(50)))
+                PasteLinesIntoListEditor();
+            GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Done", GUILayout.Width(80)))
             {
-                string[] lines = (_listEditorText ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.None);
-                var trimmed = new List<string>();
-                foreach (string line in lines)
-                {
-                    string t = line.Trim();
-                    if (t.Length > 0)
-                        trimmed.Add(t);
-                }
-                _listEditorOnApply?.Invoke(trimmed.ToArray());
+                var result = new List<TimelineListEntry>();
+                TimelineListEntry.Replace(result, _listEditorItems);
+                _listEditorOnApply?.Invoke(result);
                 _listEditorOpen = false;
             }
             if (GUILayout.Button("Cancel", GUILayout.Width(80)))
-            {
                 _listEditorOpen = false;
-            }
             GUILayout.EndHorizontal();
             GUILayout.EndVertical();
             GUI.DragWindow(new Rect(0, 0, _listEditorWindowRect.width, 20));
             IMGUIUtils.EatInputInRect(_listEditorWindowRect);
         }
 
+        private void SetListEditorEnabled(bool enabled)
+        {
+            for (int i = 0; i < _listEditorItems.Count; i++)
+                _listEditorItems[i] = new TimelineListEntry(_listEditorItems[i].Value, enabled);
+        }
+
+        private void PasteLinesIntoListEditor()
+        {
+            string clip = GUIUtility.systemCopyBuffer ?? "";
+            if (clip.Length == 0) return;
+            var parsed = TimelineListEntry.ParseEditText(clip);
+            if (parsed.Count == 0)
+            {
+                foreach (string line in clip.Split(new[] { '\r', '\n' }, StringSplitOptions.None))
+                {
+                    string t = line.Trim();
+                    if (t.Length > 0)
+                        parsed.Add(new TimelineListEntry(t, true));
+                }
+            }
+            if (_listEditorItems.Count == 1 && string.IsNullOrWhiteSpace(_listEditorItems[0].Value))
+                _listEditorItems.Clear();
+            _listEditorItems.AddRange(parsed);
+        }
+
         private void DrawDictEditorWindowContent(int id)
         {
             GUILayout.BeginVertical(GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
-            GUILayout.Label("One key=value per line:", GUILayout.ExpandWidth(false));
+            GUILayout.Label("Unchecked keys stay stored but are ignored by the timeline.", GUILayout.ExpandWidth(true));
             _dictEditorScrollPosition = GUILayout.BeginScrollView(_dictEditorScrollPosition, GUILayout.ExpandWidth(true), GUILayout.Height(GetListDictEditorTextScrollHeight()));
-            _dictEditorText = GUILayout.TextArea(_dictEditorText ?? "", GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
+            if (_dictEditorItems.Count == 0)
+                GUILayout.Label("(empty)", GUILayout.ExpandWidth(false));
+            int removeAt = -1;
+            for (int i = 0; i < _dictEditorItems.Count; i++)
+            {
+                GUILayout.BeginHorizontal();
+                bool enabled = GUILayout.Toggle(_dictEditorItems[i].Enabled, GUIContent.none, GUILayout.Width(18));
+                Color prev = GUI.color;
+                if (!enabled) GUI.color = new Color(1f, 1f, 1f, 0.55f);
+                string key = GUILayout.TextField(_dictEditorItems[i].Key ?? "", GUILayout.Width(100));
+                GUILayout.Label("=", GUILayout.Width(12));
+                string val = GUILayout.TextField(_dictEditorItems[i].Value ?? "", GUILayout.ExpandWidth(true));
+                GUI.color = prev;
+                if (enabled != _dictEditorItems[i].Enabled || key != (_dictEditorItems[i].Key ?? "") || val != (_dictEditorItems[i].Value ?? ""))
+                    _dictEditorItems[i] = new TimelineDictEntry(key, val, enabled);
+                if (GUILayout.Button("X", GUILayout.Width(22)))
+                    removeAt = i;
+                GUILayout.EndHorizontal();
+            }
+            if (removeAt >= 0)
+                _dictEditorItems.RemoveAt(removeAt);
             GUILayout.EndScrollView();
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("Add", GUILayout.Width(50)))
+                _dictEditorItems.Add(new TimelineDictEntry("", "", true));
+            if (GUILayout.Button("All", GUILayout.Width(40)))
+                SetDictEditorEnabled(true);
+            if (GUILayout.Button("None", GUILayout.Width(44)))
+                SetDictEditorEnabled(false);
+            GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
             if (GUILayout.Button("Done", GUILayout.Width(80)))
             {
-                _dictEditorOnApply?.Invoke(ParseDictEditorText(_dictEditorText));
+                _dictEditorOnApply?.Invoke(CompactDictEditorItems(_dictEditorItems));
                 _dictEditorOpen = false;
             }
             if (GUILayout.Button("Cancel", GUILayout.Width(80)))
@@ -799,33 +999,24 @@ namespace HS2SandboxPlugin
             IMGUIUtils.EatInputInRect(_dictEditorWindowRect);
         }
 
-        private static Dictionary<string, string> ParseDictEditorText(string text)
+        private void SetDictEditorEnabled(bool enabled)
         {
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrEmpty(text)) return dict;
-            foreach (string line in text.Split(new[] { '\r', '\n' }, StringSplitOptions.None))
-            {
-                string trimmed = line.Trim();
-                if (trimmed.Length == 0) continue;
-                int eq = trimmed.IndexOf('=');
-                if (eq < 0) continue;
-                string k = trimmed.Substring(0, eq).Trim();
-                string v = trimmed.Substring(eq + 1);
-                if (k.Length > 0) dict[k] = v;
-            }
-            return dict;
+            for (int i = 0; i < _dictEditorItems.Count; i++)
+                _dictEditorItems[i] = new TimelineDictEntry(_dictEditorItems[i].Key, _dictEditorItems[i].Value, enabled);
         }
 
-        private static string SerializeDictEditorText(Dictionary<string, string> dict)
+        private static List<TimelineDictEntry> CompactDictEditorItems(List<TimelineDictEntry> items)
         {
-            if (dict == null || dict.Count == 0) return "";
-            var lines = new System.Text.StringBuilder();
-            foreach (var kv in dict)
+            var result = new List<TimelineDictEntry>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (items == null) return result;
+            for (int i = 0; i < items.Count; i++)
             {
-                if (lines.Length > 0) lines.Append('\n');
-                lines.Append(kv.Key).Append('=').Append(kv.Value);
+                string k = (items[i].Key ?? "").Trim();
+                if (k.Length == 0 || !seen.Add(k)) continue;
+                result.Add(new TimelineDictEntry(k, items[i].Value ?? "", items[i].Enabled));
             }
-            return lines.ToString();
+            return result;
         }
 
         private Vector2 _variablesScrollPosition;
@@ -893,16 +1084,16 @@ namespace HS2SandboxPlugin
                     GUILayout.Label(displayValue ?? "", GUILayout.Width(valueWidth));
                     if (GUILayout.Button("Edit", GUILayout.Width(36)))
                     {
-                        _listEditorText = string.Join("\n", store.GetList(n));
                         string captureName = n;
                         TimelineVariableStore captureStore = store;
-                        _listEditorOnApply = arr =>
-                        {
-                            captureStore.SetList(captureName, arr);
-                            WebScheduleVariablesBroadcast();
-                        };
-                        _listEditorWindowRect = new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 320f, 280f);
-                        _listEditorOpen = true;
+                        OpenListEditorAt(
+                            new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 360f, 320f),
+                            captureStore.GetListEntries(captureName),
+                            items =>
+                            {
+                                captureStore.SetListEntries(captureName, items);
+                                WebScheduleVariablesBroadcast();
+                            });
                     }
                 }
                 else if (type == "dict")
@@ -911,16 +1102,16 @@ namespace HS2SandboxPlugin
                     GUILayout.Label(displayValue ?? "", GUILayout.Width(valueWidth));
                     if (GUILayout.Button("Edit", GUILayout.Width(36)))
                     {
-                        _dictEditorText = SerializeDictEditorText(store.GetDict(n));
                         string captureName = n;
                         TimelineVariableStore captureStore = store;
-                        _dictEditorOnApply = d =>
-                        {
-                            captureStore.SetDict(captureName, d);
-                            WebScheduleVariablesBroadcast();
-                        };
-                        _dictEditorWindowRect = new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 320f, 280f);
-                        _dictEditorOpen = true;
+                        OpenDictEditorAt(
+                            new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 400f, 320f),
+                            captureStore.GetDictEntries(captureName),
+                            items =>
+                            {
+                                captureStore.SetDictEntries(captureName, items);
+                                WebScheduleVariablesBroadcast();
+                            });
                     }
                 }
                 if (GUILayout.Button("X", GUILayout.Width(24)))
@@ -992,33 +1183,27 @@ namespace HS2SandboxPlugin
             {
                 if (GUILayout.Button("Edit list...", GUILayout.Width(72)))
                 {
-                    _listEditorText = string.Join("\n", _newVarList);
-                    _listEditorOnApply = arr =>
-                    {
-                        _newVarList.Clear();
-                        if (arr != null)
-                            _newVarList.AddRange(arr);
-                    };
-                    _listEditorWindowRect = new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 320f, 280f);
-                    _listEditorOpen = true;
+                    OpenListEditorAt(
+                        new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 360f, 320f),
+                        _newVarList,
+                        items => TimelineListEntry.Replace(_newVarList, items));
                 }
-                GUILayout.Label(_newVarList.Count > 0 ? $"{_newVarList.Count} items" : "(empty)", GUILayout.MinWidth(50));
+                GUILayout.Label(TimelineListEntry.Preview(_newVarList, 40), GUILayout.MinWidth(50));
             }
             else
             {
                 if (GUILayout.Button("Edit dict...", GUILayout.Width(72)))
                 {
-                    _dictEditorText = SerializeDictEditorText(_newVarDict);
-                    _dictEditorOnApply = d =>
-                    {
-                        _newVarDict.Clear();
-                        foreach (var kv in d)
-                            _newVarDict[kv.Key] = kv.Value;
-                    };
-                    _dictEditorWindowRect = new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 320f, 280f);
-                    _dictEditorOpen = true;
+                    OpenDictEditorAt(
+                        new Rect(_variablesWindowRect.xMax + 8f, _variablesWindowRect.yMin, 400f, 320f),
+                        _newVarDict,
+                        items =>
+                        {
+                            _newVarDict.Clear();
+                            if (items != null) _newVarDict.AddRange(items);
+                        });
                 }
-                GUILayout.Label(_newVarDict.Count > 0 ? $"{_newVarDict.Count} entries" : "(empty)", GUILayout.MinWidth(50));
+                GUILayout.Label(TimelineDictEntry.Preview(_newVarDict), GUILayout.MinWidth(50));
             }
             if (GUILayout.Button("Add", GUILayout.Width(40)))
             {
@@ -1032,9 +1217,9 @@ namespace HS2SandboxPlugin
                     else if (_newVarType == 2)
                         store.SetBoolExclusive(name, _newVarBool);
                     else if (_newVarType == 3)
-                        store.SetList(name, _newVarList);
+                        store.SetListEntries(name, _newVarList);
                     else
-                        store.SetDict(name, _newVarDict);
+                        store.SetDictEntries(name, _newVarDict);
                     _newVarName = "";
                     _newVarValue = "";
                     _newVarList.Clear();
@@ -1125,79 +1310,11 @@ namespace HS2SandboxPlugin
         {
             _activeCommands ??= _commands;
 
-            // Single validation pass — incremental O(n) store simulation shared by the toolbar and every row.
-            // This guarantees the Start/Resume button state and row highlights always agree.
-            if (_frameValidationErrors == null || _frameValidationErrors.Length != _activeCommands.Count)
-                _frameValidationErrors = new string?[_activeCommands.Count];
-            {
-                var vs = new TimelineVariableStore();
-                vs.CopyFrom(_persistentVariables);
-                vs.CopyFrom(_designTimeVariables);
-                // When inside a subtimeline view, simulate parent commands up to the subtimeline to get correct variable state
-                if (_viewStack.Count > 0)
-                {
-                    foreach (var (parentCmds, _, _) in _viewStack)
-                    {
-                        if (parentCmds == null) continue;
-                        foreach (var parentCmd in parentCmds)
-                        {
-                            if (parentCmd == null) continue;
-                            parentCmd.SimulateVariableEffects(vs);
-                        }
-                    }
-                }
-                // Pre-scan the entire root timeline to register all checkpoint names before
-                // validating any command, so forward jumps (jump → checkpoint later in list)
-                // and cross-subtimeline references all validate correctly.
-                CollectCheckpointNames(_commands, vs);
-                _frameAnyInvalidEnabled = false;
-                for (int i = 0; i < _activeCommands.Count; i++)
-                {
-                    var cmd = _activeCommands[i];
-                    if (cmd == null)
-                    {
-                        _frameValidationErrors[i] = "Invalid row (null command)";
-                        _frameAnyInvalidEnabled = true;
-                        continue;
-                    }
-                    string? err = cmd.GetValidationError(vs);
-                    if (err == null && cmd.HasInvalidConfiguration())
-                        err = "Invalid configuration";
-                    _frameValidationErrors[i] = err;
-                    if (cmd.Enabled && err != null)
-                        _frameAnyInvalidEnabled = true;
-                    cmd.SimulateVariableEffects(vs);
-                }
-
-                // Structural validation of the block-if construct(s) for the currently viewed list (root or sub).
-                // Attaches the error to the offending row so it surfaces like any other validation error.
-                string? chainErr = SubTimelineCommand.ValidateIfChainStructure(_activeCommands, out int chainErrIdx);
-                if (chainErr != null)
-                {
-                    int row = (chainErrIdx >= 0 && chainErrIdx < _frameValidationErrors.Length) ? chainErrIdx : 0;
-                    if (row >= 0 && row < _frameValidationErrors.Length && _frameValidationErrors[row] == null)
-                        _frameValidationErrors[row] = chainErr;
-                    _frameAnyInvalidEnabled = true;
-                }
-            }
+            EnsureFrameValidation();
 
             GUILayout.BeginVertical(GUILayout.ExpandWidth(true));
 
             bool inSubView = _viewStack.Count > 0;
-
-            var subTlFirstByDefId = new Dictionary<string, SubTimelineCommand>(StringComparer.Ordinal);
-            var subTlCountByDefId = new Dictionary<string, int>(StringComparer.Ordinal);
-            {
-                var ordered = new List<SubTimelineCommand>();
-                CollectSubTimelineCommandsRecursive(_commands, ordered);
-                foreach (var st in ordered)
-                {
-                    string id = st.Id;
-                    if (!subTlFirstByDefId.ContainsKey(id))
-                        subTlFirstByDefId[id] = st;
-                    subTlCountByDefId[id] = (subTlCountByDefId.TryGetValue(id, out int n) ? n : 0) + 1;
-                }
-            }
 
             // Add command toolbar — always visible; adds to _activeCommands (which is the subtimeline list when in sub-view)
             float btnW = 74f;
@@ -1271,6 +1388,8 @@ namespace HS2SandboxPlugin
                     DrawAddButton("Pose", "pose_library", btnW, btnH);
                     GUILayout.Space(2);
                     DrawAddButton("Clothing", "clothing_state", btnW, btnH);
+                    GUILayout.Space(2);
+                    DrawAddButton("Sight", "line_of_sight", btnW, btnH);
                     GUILayout.Space(2);
                     DrawAddButton("Accessory", "accessory_state", btnW, btnH);
                     GUILayout.Space(2);
@@ -1448,6 +1567,21 @@ namespace HS2SandboxPlugin
                         _startButtonHoverTooltip = CollectValidationErrors();
                 }
             }
+            float displayElapsed = GetDisplayElapsedSeconds();
+            if (displayElapsed >= 0f)
+            {
+                int mins = (int)(displayElapsed / 60f);
+                float secs = displayElapsed - mins * 60f;
+                string timeStr = $"{mins:00}:{secs:00}";
+                GUILayout.Space(8);
+                GUILayout.Label(timeStr, GUILayout.Width(48), GUILayout.Height(26));
+            }
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(6);
+
+            GUILayout.BeginHorizontal();
             GUILayout.Space(4);
             bool showCrosses = GUILayout.Toggle(_showMousePositions, "Crosses", GUILayout.Width(62), GUILayout.Height(26));
             if (showCrosses != _showMousePositions)
@@ -1473,18 +1607,13 @@ namespace HS2SandboxPlugin
             if (autoscroll != _autoscrollDuringRun)
                 _autoscrollDuringRun = autoscroll;
             GUILayout.Space(4);
-            bool debug = GUILayout.Toggle(_debugMode, new GUIContent("Debug", "Auto-pause after every command (step through the run). Can be toggled while running."), GUILayout.Width(60), GUILayout.Height(26));
+            bool debug = GUILayout.Toggle(_debugMode, DebugToggleContent, GUILayout.Width(60), GUILayout.Height(26));
             if (debug != _debugMode)
                 _debugMode = debug;
-            float displayElapsed = GetDisplayElapsedSeconds();
-            if (displayElapsed >= 0f)
-            {
-                int mins = (int)(displayElapsed / 60f);
-                float secs = displayElapsed - mins * 60f;
-                string timeStr = $"{mins:00}:{secs:00}";
-                GUILayout.Space(8);
-                GUILayout.Label(timeStr, GUILayout.Width(48), GUILayout.Height(26));
-            }
+            GUILayout.Space(4);
+            bool keepDsp = GUILayout.Toggle(_keepDisplaysWhenHidden, KeepDisplaysToggleContent, GUILayout.Width(76), GUILayout.Height(26));
+            if (keepDsp != _keepDisplaysWhenHidden)
+                _keepDisplaysWhenHidden = keepDsp;
             GUILayout.FlexibleSpace();
             GUILayout.EndHorizontal();
 
@@ -1496,30 +1625,21 @@ namespace HS2SandboxPlugin
                 windowRect.height - LayoutFixedHeight - _windowTopInsetCached - _windowBottomInsetCached
                 - _verticalGroupPadCached + LayoutHeightSafetyMargin);
             _scrollPosition = GUILayout.BeginScrollView(_scrollPosition, GUILayout.ExpandWidth(true), GUILayout.Height(listViewHeight));
-            var ctx = new InlineDrawContext
-            {
-                OpenListEditor = (getValues, setValues) =>
-                {
-                    _listEditorText = string.Join("\n", getValues());
-                    _listEditorOnApply = arr =>
-                    {
-                        setValues(arr);
-                        SaveTimeline();
-                    };
-                    _listEditorWindowRect = new Rect(windowRect.xMin + 20f, windowRect.yMin + 40f, 320f, 280f);
-                    _listEditorOpen = true;
-                },
-                // Allow opening nested views while running; execution does not depend on the editor view.
-                OpenSubTimeline = sub => { if (sub != null) _pendingOpenSubTimeline = sub; },
-                IsInSubTimeline = inSubView,
-                OnSubTimelineTitleCommitted = TryResolveSubTimelineTemplateByTitle
-            };
+            _inlineDrawCtx.IsInSubTimeline = inSubView;
             int mouseCommandColorIndex = 0;
             float savedRowW = 2000f; // first row uses large width; updated from actual layout after each row
             int currentRunningIdx = GetRunningIndexInActiveView();
 
+            int extraBackRows = inSubView ? 1 : 0;
+            int totalRows = _activeCommands.Count + extraBackRows;
+            float viewportH = Mathf.Min(listViewHeight, Mathf.Max(100f, windowRect.height));
+            GetVisibleRowRange(totalRows, _scrollPosition.y, viewportH, out int firstVis, out int lastVis);
+            float spaceAbove = SkippedRowsSpacerHeight(firstVis);
+            if (spaceAbove > 0f)
+                GUILayout.Space(spaceAbove);
+
             // Back row — first item in the list when inside a subtimeline view
-            if (inSubView)
+            if (inSubView && firstVis == 0)
             {
                 GUILayout.Box("", GUIStyle.none, GUILayout.Width(0), GUILayout.Height(0));
                 Rect backRowStartRect = GUILayoutUtility.GetLastRect();
@@ -1534,8 +1654,7 @@ namespace HS2SandboxPlugin
                 GUI.contentColor = Color.white;
                 if (GUILayout.Button("\u2190 Back", GUILayout.Width(58), GUILayout.Height(22)))
                     _pendingCloseSubTimeline = true;
-                var backTitleStyle = new GUIStyle(GuiSkinHelper.SafeLabelStyle()) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, fontSize = 13 };
-                GUILayout.Label(BuildActivePathLabel(), backTitleStyle, GUILayout.ExpandWidth(true));
+                GUILayout.Label(BuildActivePathLabel(), GetBackTitleStyle(), GUILayout.ExpandWidth(true));
                 GUILayout.FlexibleSpace();
                 if (_currentSubTimelineOwner != null)
                 {
@@ -1558,20 +1677,26 @@ namespace HS2SandboxPlugin
                 savedRowW = backRowEndRect.xMax - backRowStartRect.xMin;
             }
 
-            // Re-check size: toolbar buttons above may have added commands to _activeCommands
+            // Toolbar buttons above may have added commands; keep the error array sized.
             if (_frameValidationErrors == null || _frameValidationErrors.Length != _activeCommands.Count)
                 _frameValidationErrors = new string?[_activeCommands.Count];
 
-            // Indent depth per row for subtimeline if-blocks (recomputed each frame).
-            int[] ifChainIndents = ComputeIfChainIndents(_activeCommands);
+            int firstCmd = Mathf.Max(0, firstVis - extraBackRows);
+            int lastCmd = Mathf.Min(_activeCommands.Count - 1, lastVis - extraBackRows);
+            for (int skip = 0; skip < firstCmd; skip++)
+            {
+                var skipped = _activeCommands[skip];
+                if (skipped is SimulateMouseCommand sm && sm.HasValue) mouseCommandColorIndex++;
+                else if (skipped is MoveMouseCommand mm && mm.HasValue) mouseCommandColorIndex++;
+            }
 
-            for (int i = 0; i < _activeCommands.Count; i++)
+            for (int i = firstCmd; i <= lastCmd && i < _activeCommands.Count; i++)
             {
                 TimelineCommand cmd = _activeCommands[i];
                 if (cmd == null)
                 {
                     GUILayout.BeginHorizontal();
-                    GUILayout.Label($"{i + 1}.", GUILayout.Width(30));
+                    GUILayout.Label(GetRowNumberLabel(i + 1), GUILayout.Width(30));
                     GUILayout.Label("(null row)", GUILayout.ExpandWidth(true));
                     if (!_isRunning && GUILayout.Button("X", GUILayout.Width(22)))
                     {
@@ -1637,7 +1762,7 @@ namespace HS2SandboxPlugin
                     rowStyle = GetInvalidRowHighlightStyle();
                 GUILayout.BeginVertical(rowStyle, GUILayout.ExpandWidth(true), GUILayout.Height(ListRowHeight));
                 GUILayout.BeginHorizontal(GUILayout.ExpandWidth(true));
-                int rowIndent = (ifChainIndents != null && i < ifChainIndents.Length) ? ifChainIndents[i] : 0;
+                int rowIndent = (i < _ifChainIndents.Length) ? _ifChainIndents[i] : 0;
                 if (rowIndent > 0)
                     GUILayout.Space(rowIndent * IfBlockIndentWidth);
                 Color? labelRowContentColor = isLabelLike ? (Color?)GUI.contentColor : null;
@@ -1649,7 +1774,7 @@ namespace HS2SandboxPlugin
                     cmd.Enabled = newEnabled;
                     SaveTimeline();
                 }
-                GUILayout.Label($"{i + 1}.", GUILayout.Width(30));
+                GUILayout.Label(GetRowNumberLabel(i + 1), GUILayout.Width(30));
                 if (!_isRunning && !inSubView && GUILayout.Button("\u25b6", GUILayout.Width(20)))
                 {
                     StartTimeline(i);
@@ -1686,24 +1811,24 @@ namespace HS2SandboxPlugin
                     GUI.enabled = prevEnabled;
                 }
                 string label = cmd.GetDisplayLabel(_runContext);
-                string tipText = isInvalid ? (validationError ?? "Invalid configuration") : "";
-                var labelContent = new GUIContent(label, tipText);
+                _rowLabelContent.text = label ?? "";
+                _rowLabelContent.tooltip = isInvalid ? (validationError ?? "Invalid configuration") : "";
                 if (_showMousePositions && mouseColorIndex.HasValue && mouseColorIndex.Value < CrossColors.Length)
                 {
                     Color prevContent = GUI.contentColor;
                     GUI.contentColor = CrossColors[mouseColorIndex.Value];
-                    GUILayout.Label(labelContent, GUILayout.Width(120));
+                    GUILayout.Label(_rowLabelContent, GUILayout.Width(120));
                     GUI.contentColor = prevContent;
                 }
                 else
                 {
                     Color prevContent = GUI.contentColor;
                     GUI.contentColor = Color.white;
-                    GUILayout.Label(labelContent, GUILayout.Width(120));
+                    GUILayout.Label(_rowLabelContent, GUILayout.Width(120));
                     GUI.contentColor = prevContent;
                 }
                 if (cmd is SubTimelineCommand stBadges)
-                    DrawSubTimelineSharingBadges(stBadges, subTlFirstByDefId, subTlCountByDefId);
+                    DrawSubTimelineSharingBadges(stBadges);
                 if (cmd is SubTimelineCommand stParam)
                     DrawSubTimelineParamStrip(stParam);
 
@@ -1750,9 +1875,9 @@ namespace HS2SandboxPlugin
                         cb?.Invoke();
                     }
                 }
-                ctx.RecordMouse = () => StartRecordMouse(cmd);
-                cmd.DrawInlineConfig(ctx);
-                if (!_isRunning && GUILayout.Button(new GUIContent("Dup", "Duplicate this command (clones subtimeline contents)"), GUILayout.Width(34)))
+                _recordMouseTarget = cmd;
+                cmd.DrawInlineConfig(_inlineDrawCtx);
+                if (!_isRunning && GUILayout.Button(DupButtonContent, GUILayout.Width(34)))
                 {
                     var clone = CloneCommandDeep(cmd);
                     if (clone != null)
@@ -1775,6 +1900,11 @@ namespace HS2SandboxPlugin
                 Rect rowEndRect = GUILayoutUtility.GetLastRect();
                 savedRowW = rowEndRect.xMax - rowStartX;
             }
+
+            int rowsAfter = totalRows - 1 - lastVis;
+            float spaceBelow = SkippedRowsSpacerHeight(rowsAfter);
+            if (spaceBelow > 0f)
+                GUILayout.Space(spaceBelow);
             GUILayout.EndScrollView();
 
             string activeTooltip = GUI.tooltip != "" ? GUI.tooltip : _startButtonHoverTooltip;
@@ -1954,14 +2084,23 @@ namespace HS2SandboxPlugin
         /// </summary>
         private bool HasAnyInvalidCommands()
         {
-            for (int i = 0; i < _commands.Count; i++)
-            {
-                var cmd = _commands[i];
-                if (!cmd.Enabled) continue;
-                if (cmd.HasInvalidConfiguration(GetVariablesAtIndex(i)))
-                    return true;
-            }
-            return false;
+            var savedCmds = _activeCommands;
+            var savedErrors = _frameValidationErrors;
+            bool savedAny = _frameAnyInvalidEnabled;
+            var savedList = _validationList;
+            int savedFrame = _validationFrame;
+            int[] savedIndents = _ifChainIndents;
+            _activeCommands = _commands;
+            _validationFrame = -1;
+            EnsureFrameValidation();
+            bool invalid = _frameAnyInvalidEnabled;
+            _activeCommands = savedCmds;
+            _frameValidationErrors = savedErrors;
+            _frameAnyInvalidEnabled = savedAny;
+            _validationList = savedList;
+            _validationFrame = savedFrame;
+            _ifChainIndents = savedIndents;
+            return invalid;
         }
 
         /// <summary>
@@ -1984,10 +2123,29 @@ namespace HS2SandboxPlugin
             return sb.ToString().TrimEnd();
         }
 
-        /// <summary>Per-frame validation error per command index (null = valid). Rebuilt at start of DrawWindowContent.</summary>
+        /// <summary>Per-frame validation error per command index (null = valid). Rebuilt at most once per Unity frame.</summary>
         private string?[]? _frameValidationErrors;
         private bool _frameAnyInvalidEnabled;
         private string _startButtonHoverTooltip = "";
+        private readonly TimelineVariableStore _validationScratch = new TimelineVariableStore();
+        private int _validationFrame = -1;
+        private List<TimelineCommand>? _validationList;
+        private readonly Dictionary<string, SubTimelineCommand> _subTlFirstByDefId =
+            new Dictionary<string, SubTimelineCommand>(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _subTlCountByDefId = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly List<SubTimelineCommand> _subTlCollectScratch = new List<SubTimelineCommand>();
+        private int[] _ifChainIndents = Array.Empty<int>();
+        private readonly InlineDrawContext _inlineDrawCtx = new InlineDrawContext();
+        private TimelineCommand? _recordMouseTarget;
+        private readonly GUIContent _rowLabelContent = new GUIContent();
+        private static readonly List<string> RowNumberLabels = new List<string>(64);
+        private static readonly GUIContent DupButtonContent = new GUIContent("Dup", "Duplicate this command (clones subtimeline contents)");
+        private static readonly GUIContent TplBadgeContent = new GUIContent("Tpl", "This definition is marked as a reusable template (link other rows by matching name).");
+        private static readonly GUIContent RefBadgeContent = new GUIContent("Ref", "This row shares the same subtimeline body as another row (template instance).");
+        private static GUIStyle? _backTitleStyle;
+        private static GUIStyle? _subTlBadgeStyle;
+        private static GUIStyle? _subTlTplBadgeStyle;
+        private static GUIStyle? _subTlRefBadgeStyle;
 
         private void StartRecordMouse(TimelineCommand cmd)
         {
@@ -2031,7 +2189,7 @@ namespace HS2SandboxPlugin
                     GUI.SetNextControlName($"stparam_{uid}_listbtn");
                     if (GUILayout.Button("List…", GUILayout.Width(40), GUILayout.Height(18)))
                         OpenSubTimelineParamListEditor(sub);
-                    GUILayout.Label(PreviewSubTimelineParamList(inp.ListItems), GUILayout.MinWidth(48), GUILayout.ExpandWidth(true));
+                    GUILayout.Label(TimelineListEntry.Preview(inp.ListItems, 36), GUILayout.MinWidth(48), GUILayout.ExpandWidth(true));
                     break;
                 }
                 case SubTimelineParamKind.Dict:
@@ -2039,52 +2197,38 @@ namespace HS2SandboxPlugin
                     GUI.SetNextControlName($"stparam_{uid}_dictbtn");
                     if (GUILayout.Button("Dict…", GUILayout.Width(40), GUILayout.Height(18)))
                         OpenSubTimelineParamDictEditor(sub);
-                    GUILayout.Label(PreviewSubTimelineParamDict(inp.Dict), GUILayout.MinWidth(48), GUILayout.ExpandWidth(true));
+                    GUILayout.Label(TimelineDictEntry.Preview(inp.DictEntries), GUILayout.MinWidth(48), GUILayout.ExpandWidth(true));
                     break;
                 }
             }
             GUILayout.EndHorizontal();
         }
 
-        private static string PreviewSubTimelineParamList(List<string> items)
-        {
-            if (items == null || items.Count == 0) return "(empty)";
-            string j = string.Join("; ", items);
-            return j.Length <= 36 ? j : j.Substring(0, 33) + "...";
-        }
-
-        private static string PreviewSubTimelineParamDict(Dictionary<string, string> d)
-        {
-            if (d == null || d.Count == 0) return "(empty)";
-            return $"{d.Count} keys";
-        }
-
         private void OpenSubTimelineParamListEditor(SubTimelineCommand sub)
         {
             SubTimelineParamInputs inp = sub.ParamInputs;
-            _listEditorText = string.Join("\n", inp.ListItems);
-            _listEditorOnApply = arr =>
-            {
-                inp.SetListFromArray(arr);
-                SaveTimeline();
-            };
-            _listEditorWindowRect = new Rect(windowRect.xMin + 24f, windowRect.yMin + 120f, 320f, 280f);
-            _listEditorOpen = true;
+            OpenListEditorAt(
+                new Rect(windowRect.xMin + 24f, windowRect.yMin + 120f, 360f, 320f),
+                inp.ListItems,
+                items =>
+                {
+                    TimelineListEntry.Replace(inp.ListItems, items);
+                    SaveTimeline();
+                });
         }
 
         private void OpenSubTimelineParamDictEditor(SubTimelineCommand sub)
         {
             SubTimelineParamInputs inp = sub.ParamInputs;
-            _dictEditorText = SubTimelineParamInputs.SerializeDictLines(inp.Dict);
-            _dictEditorOnApply = d =>
-            {
-                inp.Dict.Clear();
-                foreach (var kv in d)
-                    inp.Dict[kv.Key] = kv.Value;
-                SaveTimeline();
-            };
-            _dictEditorWindowRect = new Rect(windowRect.xMin + 24f, windowRect.yMin + 120f, 320f, 280f);
-            _dictEditorOpen = true;
+            OpenDictEditorAt(
+                new Rect(windowRect.xMin + 24f, windowRect.yMin + 120f, 400f, 320f),
+                inp.DictEntries,
+                items =>
+                {
+                    inp.DictEntries.Clear();
+                    if (items != null) inp.DictEntries.AddRange(items);
+                    SaveTimeline();
+                });
         }
 
         private static bool ListContainsCommand<T>(List<TimelineCommand> list) where T : TimelineCommand
@@ -2101,11 +2245,11 @@ namespace HS2SandboxPlugin
         /// Markers sit at the outer level, the commands inside each branch one level deeper. Clamped at 0
         /// so malformed constructs never produce negative indent.
         /// </summary>
-        private static int[] ComputeIfChainIndents(List<TimelineCommand> cmds)
+        private static void ComputeIfChainIndents(List<TimelineCommand> cmds, int[] indents)
         {
-            var indents = new int[cmds.Count];
             int depth = 0;
-            for (int i = 0; i < cmds.Count; i++)
+            int n = cmds.Count;
+            for (int i = 0; i < n; i++)
             {
                 var c = cmds[i];
                 if (c is SubBlockIfCommand)
@@ -2129,7 +2273,6 @@ namespace HS2SandboxPlugin
                     indents[i] = depth;
                 }
             }
-            return indents;
         }
 
         private void AddCommand(string typeId)
@@ -2240,34 +2383,46 @@ namespace HS2SandboxPlugin
             }
         }
 
-        private void DrawSubTimelineSharingBadges(
-            SubTimelineCommand st,
-            Dictionary<string, SubTimelineCommand> firstByDefId,
-            Dictionary<string, int> countByDefId)
+        private void DrawSubTimelineSharingBadges(SubTimelineCommand st)
         {
-            if (!firstByDefId.TryGetValue(st.Id, out SubTimelineCommand? first))
+            if (!_subTlFirstByDefId.TryGetValue(st.Id, out SubTimelineCommand? first))
                 return;
-            int n = countByDefId.TryGetValue(st.Id, out int c) ? c : 0;
+            int n = _subTlCountByDefId.TryGetValue(st.Id, out int c) ? c : 0;
             bool isFirst = ReferenceEquals(first, st);
             bool showTpl = isFirst && _subTimelineTemplateFlags.TryGetValue(st.Id, out bool isTpl) && isTpl;
             bool showRef = n > 1 && !isFirst;
             if (!showTpl && !showRef) return;
 
-            var baseStyle = new GUIStyle(GuiSkinHelper.SafeLabelStyle())
+            if (_subTlBadgeStyle == null)
             {
-                fontSize = 10,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
-            };
+                _subTlBadgeStyle = new GUIStyle(GuiSkinHelper.SafeLabelStyle())
+                {
+                    fontSize = 10,
+                    fontStyle = FontStyle.Bold,
+                    alignment = TextAnchor.MiddleCenter
+                };
+            }
             if (showTpl)
             {
-                var tplStyle = new GUIStyle(baseStyle) { normal = { textColor = new Color(0.55f, 0.9f, 0.6f) } };
-                GUILayout.Label(new GUIContent("Tpl", "This definition is marked as a reusable template (link other rows by matching name)."), tplStyle, GUILayout.Width(30));
+                if (_subTlTplBadgeStyle == null)
+                {
+                    _subTlTplBadgeStyle = new GUIStyle(_subTlBadgeStyle)
+                    {
+                        normal = { textColor = new Color(0.55f, 0.9f, 0.6f) }
+                    };
+                }
+                GUILayout.Label(TplBadgeContent, _subTlTplBadgeStyle, GUILayout.Width(30));
             }
             if (showRef)
             {
-                var refStyle = new GUIStyle(baseStyle) { normal = { textColor = new Color(0.55f, 0.78f, 0.95f) } };
-                GUILayout.Label(new GUIContent("Ref", "This row shares the same subtimeline body as another row (template instance)."), refStyle, GUILayout.Width(30));
+                if (_subTlRefBadgeStyle == null)
+                {
+                    _subTlRefBadgeStyle = new GUIStyle(_subTlBadgeStyle)
+                    {
+                        normal = { textColor = new Color(0.55f, 0.78f, 0.95f) }
+                    };
+                }
+                GUILayout.Label(RefBadgeContent, _subTlRefBadgeStyle, GUILayout.Width(30));
             }
         }
 
@@ -2949,11 +3104,15 @@ namespace HS2SandboxPlugin
                     GUILayout.Label(displayValue ?? "", GUILayout.Width(valueWidth));
                     if (GUILayout.Button("Edit", GUILayout.Width(36)))
                     {
-                        _listEditorText = string.Join("\n", _persistentVariables.GetList(n));
                         string captureName = n;
-                        _listEditorOnApply = arr => { _persistentVariables.SetList(captureName, arr); MarkPersistentVarsDirty(); };
-                        _listEditorWindowRect = new Rect(_persistentVarsWindowRect.xMax + 8f, _persistentVarsWindowRect.yMin, 320f, 280f);
-                        _listEditorOpen = true;
+                        OpenListEditorAt(
+                            new Rect(_persistentVarsWindowRect.xMax + 8f, _persistentVarsWindowRect.yMin, 360f, 320f),
+                            _persistentVariables.GetListEntries(captureName),
+                            items =>
+                            {
+                                _persistentVariables.SetListEntries(captureName, items);
+                                MarkPersistentVarsDirty();
+                            });
                     }
                 }
                 else if (type == "dict")
@@ -2962,11 +3121,15 @@ namespace HS2SandboxPlugin
                     GUILayout.Label(displayValue ?? "", GUILayout.Width(valueWidth));
                     if (GUILayout.Button("Edit", GUILayout.Width(36)))
                     {
-                        _dictEditorText = SerializeDictEditorText(_persistentVariables.GetDict(n));
                         string captureName = n;
-                        _dictEditorOnApply = d => { _persistentVariables.SetDict(captureName, d); MarkPersistentVarsDirty(); };
-                        _dictEditorWindowRect = new Rect(_persistentVarsWindowRect.xMax + 8f, _persistentVarsWindowRect.yMin, 320f, 280f);
-                        _dictEditorOpen = true;
+                        OpenDictEditorAt(
+                            new Rect(_persistentVarsWindowRect.xMax + 8f, _persistentVarsWindowRect.yMin, 400f, 320f),
+                            _persistentVariables.GetDictEntries(captureName),
+                            items =>
+                            {
+                                _persistentVariables.SetDictEntries(captureName, items);
+                                MarkPersistentVarsDirty();
+                            });
                     }
                 }
                 if (GUILayout.Button("X", GUILayout.Width(24))) { _persistentVariables.Remove(n); MarkPersistentVarsDirty(); }
@@ -3002,23 +3165,27 @@ namespace HS2SandboxPlugin
             {
                 if (GUILayout.Button("Edit list...", GUILayout.Width(72)))
                 {
-                    _listEditorText = string.Join("\n", _newPVarList);
-                    _listEditorOnApply = arr => { _newPVarList.Clear(); if (arr != null) _newPVarList.AddRange(arr); };
-                    _listEditorWindowRect = new Rect(_persistentVarsWindowRect.xMax + 8f, _persistentVarsWindowRect.yMin, 320f, 280f);
-                    _listEditorOpen = true;
+                    OpenListEditorAt(
+                        new Rect(_persistentVarsWindowRect.xMax + 8f, _persistentVarsWindowRect.yMin, 360f, 320f),
+                        _newPVarList,
+                        items => TimelineListEntry.Replace(_newPVarList, items));
                 }
-                GUILayout.Label(_newPVarList.Count > 0 ? $"{_newPVarList.Count} items" : "(empty)", GUILayout.MinWidth(50));
+                GUILayout.Label(TimelineListEntry.Preview(_newPVarList, 40), GUILayout.MinWidth(50));
             }
             else
             {
                 if (GUILayout.Button("Edit dict...", GUILayout.Width(72)))
                 {
-                    _dictEditorText = SerializeDictEditorText(_newPVarDict);
-                    _dictEditorOnApply = d => { _newPVarDict.Clear(); foreach (var kv in d) _newPVarDict[kv.Key] = kv.Value; };
-                    _dictEditorWindowRect = new Rect(_persistentVarsWindowRect.xMax + 8f, _persistentVarsWindowRect.yMin, 320f, 280f);
-                    _dictEditorOpen = true;
+                    OpenDictEditorAt(
+                        new Rect(_persistentVarsWindowRect.xMax + 8f, _persistentVarsWindowRect.yMin, 400f, 320f),
+                        _newPVarDict,
+                        items =>
+                        {
+                            _newPVarDict.Clear();
+                            if (items != null) _newPVarDict.AddRange(items);
+                        });
                 }
-                GUILayout.Label(_newPVarDict.Count > 0 ? $"{_newPVarDict.Count} entries" : "(empty)", GUILayout.MinWidth(50));
+                GUILayout.Label(TimelineDictEntry.Preview(_newPVarDict), GUILayout.MinWidth(50));
             }
             if (GUILayout.Button("Add", GUILayout.Width(40)))
             {
@@ -3028,8 +3195,8 @@ namespace HS2SandboxPlugin
                     if (_newPVarType == 0)        _persistentVariables.SetString(pname, _newPVarValue ?? "");
                     else if (_newPVarType == 1)   _persistentVariables.SetInt(pname, int.TryParse(_newPVarValue, out int nv) ? nv : 0);
                     else if (_newPVarType == 2)   _persistentVariables.SetBoolExclusive(pname, _newPVarBool);
-                    else if (_newPVarType == 3)   _persistentVariables.SetList(pname, _newPVarList);
-                    else                          _persistentVariables.SetDict(pname, _newPVarDict);
+                    else if (_newPVarType == 3)   _persistentVariables.SetListEntries(pname, _newPVarList);
+                    else                          _persistentVariables.SetDictEntries(pname, _newPVarDict);
                     MarkPersistentVarsDirty();
                     _newPVarName = "";
                     _newPVarValue = "";
@@ -3211,20 +3378,10 @@ namespace HS2SandboxPlugin
                 list.Add((n, "int", v.ToString()));
             foreach (var (n, v) in store.GetAllBools())
                 list.Add((n, "bool", v ? "True" : "False"));
-            foreach (var (n, listVal) in store.GetAllLists())
-                list.Add((n, "list", string.Join(SavedVariablesListSeparator.ToString(), listVal ?? new List<string>())));
-            foreach (var (n, dict) in store.GetAllDicts())
-            {
-                var parts = new System.Text.StringBuilder();
-                foreach (var kv in dict)
-                {
-                    if (parts.Length > 0) parts.Append(SavedVariablesListSeparator);
-                    parts.Append(kv.Key.Replace(SavedVariablesDictKvSeparator.ToString(), ""))
-                         .Append(SavedVariablesDictKvSeparator)
-                         .Append(kv.Value);
-                }
-                list.Add((n, "dict", parts.ToString()));
-            }
+            foreach (var (n, listVal) in store.GetAllListEntries())
+                list.Add((n, "list", TimelineListEntry.JoinPayload(listVal, SavedVariablesListSeparator)));
+            foreach (var (n, dict) in store.GetAllDictEntries())
+                list.Add((n, "dict", TimelineDictEntry.JoinPayload(dict, SavedVariablesListSeparator, SavedVariablesDictKvSeparator)));
             return list;
         }
 
@@ -3362,29 +3519,11 @@ namespace HS2SandboxPlugin
                     target.SetBool(n, TimelineVariableStore.TryParseBoolText(value ?? "", out bool bv) ? bv : false);
                 else if (type == "list")
                 {
-                    var list = new List<string>();
-                    if (!string.IsNullOrEmpty(value))
-                    {
-                        foreach (string part in value.Split(SavedVariablesListSeparator))
-                            list.Add(part ?? "");
-                    }
-                    target.SetList(n, list);
+                    target.SetListEntries(n, TimelineListEntry.SplitPayload(value, SavedVariablesListSeparator));
                 }
                 else if (type == "dict")
                 {
-                    var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                    if (!string.IsNullOrEmpty(value))
-                    {
-                        foreach (string entry in value.Split(SavedVariablesListSeparator))
-                        {
-                            int sep = entry.IndexOf(SavedVariablesDictKvSeparator);
-                            if (sep < 0) continue;
-                            string k = entry.Substring(0, sep).Trim();
-                            string v = entry.Substring(sep + 1);
-                            if (k.Length > 0) dict[k] = v;
-                        }
-                    }
-                    target.SetDict(n, dict);
+                    target.SetDictEntries(n, TimelineDictEntry.SplitPayload(value, SavedVariablesListSeparator, SavedVariablesDictKvSeparator));
                 }
             }
         }

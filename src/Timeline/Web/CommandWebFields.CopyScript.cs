@@ -134,9 +134,9 @@ namespace HS2SandboxPlugin
             else
             {
                 CommandWebFieldHelpers.ListText(b, "values", "Values",
-                    () => GetValues(),
-                    arr => SetValues(arr),
-                    "One item per line (comma also accepted on load)");
+                    () => GetEntries(),
+                    SetEntries,
+                    "One item per line. Uncheck with a [ ] prefix; [x] (or no prefix) is used by the timeline.");
             }
             b.Text("step", "Step", () => _stepText ?? "", v =>
             {

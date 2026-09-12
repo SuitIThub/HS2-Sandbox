@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace HS2SandboxPlugin
@@ -10,8 +11,8 @@ namespace HS2SandboxPlugin
     {
         public Action? RecordKeys { get; set; }
         public Action? RecordMouse { get; set; }
-        /// <summary>When set by ActionTimeline, opens the list editor window. getValues: current list, setValues: apply edited list.</summary>
-        public Action<Func<string[]>, Action<string[]>>? OpenListEditor { get; set; }
+        /// <summary>When set by ActionTimeline, opens the list editor window (checkbox per item). Unchecked items stay stored but are ignored at run time.</summary>
+        public Action<Func<IReadOnlyList<TimelineListEntry>>, Action<IReadOnlyList<TimelineListEntry>>>? OpenListEditor { get; set; }
         /// <summary>When set by ActionTimeline, opens the given subtimeline in the view (push to view stack).</summary>
         public Action<SubTimelineCommand>? OpenSubTimeline { get; set; }
         /// <summary>True when the command is being drawn inside a subtimeline view (view stack depth > 0).</summary>

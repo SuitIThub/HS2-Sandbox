@@ -8,8 +8,7 @@ namespace HS2SandboxPlugin
 {
   internal sealed class TimelineWebHttpContext
   {
-    private readonly HttpListenerContext? _listenerCtx;
-    private readonly TlsHttpResponse? _tlsResponse;
+    private readonly TlsHttpResponse _tlsResponse;
 
     public string Path { get; }
     public string Method { get; }
@@ -24,29 +23,14 @@ namespace HS2SandboxPlugin
       NameValueCollection query,
       NameValueCollection headers,
       Stream body,
-      HttpListenerContext? listenerCtx,
-      TlsHttpResponse? tlsResponse)
+      TlsHttpResponse tlsResponse)
     {
       Path = path;
       Method = method;
       QueryString = query;
       RequestHeaders = headers;
       RequestBody = body;
-      _listenerCtx = listenerCtx;
       _tlsResponse = tlsResponse;
-    }
-
-    public static TimelineWebHttpContext FromHttpListener(HttpListenerContext ctx)
-    {
-      var req = ctx.Request;
-      return new TimelineWebHttpContext(
-        req.Url?.AbsolutePath ?? "/",
-        req.HttpMethod ?? "GET",
-        req.QueryString ?? new NameValueCollection(),
-        req.Headers,
-        req.InputStream,
-        ctx,
-        null);
     }
 
     internal static TimelineWebHttpContext FromTls(
@@ -64,7 +48,6 @@ namespace HS2SandboxPlugin
         query,
         headerCollection,
         new MemoryStream(body ?? Array.Empty<byte>()),
-        null,
         tlsResponse);
     }
 
@@ -88,67 +71,25 @@ namespace HS2SandboxPlugin
 
     public void WriteBytes(int code, byte[] bytes, string contentType)
     {
-      if (_listenerCtx != null)
-      {
-        var res = _listenerCtx.Response;
-        res.StatusCode = code;
-        res.ContentType = contentType;
-        res.ContentLength64 = bytes.Length;
-        res.OutputStream.Write(bytes, 0, bytes.Length);
-        res.Close();
-        return;
-      }
-
-      _tlsResponse!.WriteResponse(code, contentType, bytes, chunked: false);
+      _tlsResponse.WriteResponse(code, contentType, bytes, chunked: false);
       IsClientConnected = false;
     }
 
     public void WriteBytesWithHeaders(int code, byte[] bytes, string contentType, Action<WebHeaderCollection> addHeaders)
     {
-      if (_listenerCtx != null)
-      {
-        var res = _listenerCtx.Response;
-        res.StatusCode = code;
-        res.ContentType = contentType;
-        addHeaders(res.Headers);
-        res.ContentLength64 = bytes.Length;
-        res.OutputStream.Write(bytes, 0, bytes.Length);
-        res.Close();
-        return;
-      }
-
-      _tlsResponse!.WriteResponse(code, contentType, bytes, chunked: false, addHeaders);
+      _tlsResponse.WriteResponse(code, contentType, bytes, chunked: false, addHeaders);
       IsClientConnected = false;
     }
 
     public Stream OpenChunkedResponse(int code, string contentType, Action<WebHeaderCollection>? addHeaders = null)
     {
-      if (_listenerCtx != null)
-      {
-        var res = _listenerCtx.Response;
-        res.StatusCode = code;
-        res.ContentType = contentType;
-        addHeaders?.Invoke(res.Headers);
-        res.SendChunked = true;
-        return res.OutputStream;
-      }
-
-      return _tlsResponse!.OpenChunkedResponse(code, contentType, addHeaders);
+      return _tlsResponse.OpenChunkedResponse(code, contentType, addHeaders);
     }
-
-    public HttpListenerResponse? ListenerResponse => _listenerCtx?.Response;
 
     public void CloseResponse()
     {
       IsClientConnected = false;
-      try
-      {
-        if (_listenerCtx != null)
-          _listenerCtx.Response.Close();
-        else
-          _tlsResponse?.Close();
-      }
-      catch { }
+      try { _tlsResponse.Close(); } catch { }
     }
   }
 

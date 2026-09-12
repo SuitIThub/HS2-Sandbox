@@ -232,6 +232,19 @@ $moduleCatalog = @(
         }
     },
     @{
+        Key = "FileEditor"
+        DisplayName = "FileEditor (HS2Sandbox.FileEditor.dll)"
+        Games = @("HS2")
+        Targets = @{
+            HS2 = @{
+                BuildPath = "targets\HS2\FileEditor\HS2Sandbox.FileEditor.csproj"
+                BuiltDllRelPath = "targets\HS2\FileEditor\bin\Release\HS2Sandbox.FileEditor.dll"
+                DeployFileName = "HS2Sandbox.FileEditor.dll"
+                DeactivatedFileName = "HS2Sandbox.FileEditor.dl_"
+            }
+        }
+    },
+    @{
         Key = "PoseBrowser"
         DisplayName = "PoseBrowser"
         Games = @("HS2", "KKS", "KK", "AI")

@@ -58,6 +58,11 @@ on:
         required: false
         default: false
         type: boolean
+      rerelease_fileeditor:
+        description: "Rerelease — File Editor"
+        required: false
+        default: false
+        type: boolean
       rerelease_posebrowser:
         description: "Rerelease — Pose Browser (HS2 + KKS + KK + AI)"
         required: false
@@ -69,6 +74,7 @@ on:
         default: false
         type: boolean
 # >> rerelease-inputs:end
+
 
 
 

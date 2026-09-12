@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Studio;
 using UnityEngine;
 
@@ -17,6 +16,7 @@ namespace HS2SandboxPlugin
 
         private static bool _fetched;
         private static readonly List<AccessorySlotEntry> Slots = new List<AccessorySlotEntry>();
+        private static string[] _slotNames = Array.Empty<string>();
 
         public static bool IsFetched => _fetched;
 
@@ -30,6 +30,7 @@ namespace HS2SandboxPlugin
         {
             _fetched = false;
             Slots.Clear();
+            _slotNames = Array.Empty<string>();
         }
 
         private static void Fetch()
@@ -46,19 +47,18 @@ namespace HS2SandboxPlugin
                 Slots.Add(new AccessorySlotEntry(name, 2, i));
             }
 
+            _slotNames = new string[Slots.Count];
+            for (int i = 0; i < Slots.Count; i++)
+                _slotNames[i] = Slots[i].DisplayName;
             _fetched = true;
         }
 
-        public static IReadOnlyList<string> GetSlotNames()
-        {
-            return Slots.Select(s => s.DisplayName).ToList();
-        }
+        public static IReadOnlyList<string> GetSlotNames() => _slotNames;
 
         public static int GetStateCount(string slotKey)
         {
-            if (string.IsNullOrEmpty(slotKey)) return 2;
-            var entry = Slots.FirstOrDefault(s => string.Equals(s.DisplayName, slotKey, StringComparison.OrdinalIgnoreCase));
-            return entry?.StateCount ?? 2;
+            var entry = FindSlot(slotKey);
+            return entry != null ? entry.StateCount : 2;
         }
 
         public static bool PressState(string slotKey, int stateIndex)
@@ -66,7 +66,7 @@ namespace HS2SandboxPlugin
             if (string.IsNullOrEmpty(slotKey)) return false;
             if (!_fetched) Fetch();
 
-            var entry = Slots.FirstOrDefault(s => string.Equals(s.DisplayName, slotKey, StringComparison.OrdinalIgnoreCase));
+            var entry = FindSlot(slotKey);
             if (entry == null)
                 return false;
 
@@ -104,6 +104,17 @@ namespace HS2SandboxPlugin
                 }
             }
             return any;
+        }
+
+        private static AccessorySlotEntry? FindSlot(string? slotKey)
+        {
+            if (string.IsNullOrEmpty(slotKey)) return null;
+            for (int i = 0; i < Slots.Count; i++)
+            {
+                if (string.Equals(Slots[i].DisplayName, slotKey, StringComparison.OrdinalIgnoreCase))
+                    return Slots[i];
+            }
+            return null;
         }
 
         private sealed class AccessorySlotEntry

@@ -448,6 +448,31 @@ body:not(.studio-tab-active) .studio-viewport {
   font-size: 0.8rem;
   resize: vertical;
 }
+.var-sel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 220px;
+}
+.var-sel-row {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+.var-sel-row input[type="checkbox"] { width: auto; flex: 0 0 auto; }
+.var-sel-key { flex: 0 0 7rem; }
+.var-sel-val { flex: 1 1 auto; }
+.var-sel-eq { color: var(--muted); }
+.var-sel-del, .var-sel-add {
+  flex: 0 0 auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 0.2rem 0.45rem;
+  cursor: pointer;
+}
+.var-sel-add { align-self: flex-start; font-size: 0.8rem; }
 .var-new-val {
   flex: 1 1 180px;
   min-height: 2.5rem;

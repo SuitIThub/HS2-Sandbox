@@ -55,7 +55,7 @@ namespace HS2SandboxPlugin
         public override void AppendEditFields(CommandEditBuilder b)
         {
             b.Text("variableName", "Variable", () => _variableName ?? "", v => _variableName = v);
-            CommandWebFieldHelpers.ListText(b, "values", "Items", () => GetValues(), SetValues);
+            CommandWebFieldHelpers.ListText(b, "values", "Items", () => GetEntries(), SetEntries);
         }
     }
 
@@ -168,7 +168,7 @@ namespace HS2SandboxPlugin
                 if (_useListVariable || _modeIndex == 4)
                     b.Text("listVariableName", "List name", () => _listVariableName ?? "", v => _listVariableName = v);
                 else if (_modeIndex < 7)
-                    CommandWebFieldHelpers.ListText(b, "values", "Items", () => GetValues(), SetValues);
+                    CommandWebFieldHelpers.ListText(b, "values", "Items", () => GetEntries(), SetEntries);
             }
         }
     }

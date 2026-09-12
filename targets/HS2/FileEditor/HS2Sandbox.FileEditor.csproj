@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>HS2Sandbox.FileEditor</AssemblyName>
+    <RootNamespace>HS2SandboxPlugin</RootNamespace>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="$(SrcRoot)Core\**\*.cs" />
+    <Compile Include="$(SrcRoot)FileEditor\**\*.cs" />
+    <Compile Include="Plugin.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Memory" Version="4.6.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="$(AssetsRoot)editor-icon.png" CopyToOutputDirectory="Always" Link="editor-icon.png" />
+    <EmbeddedResource Include="$(AssetsRoot)editor-icon.png">
+      <LogicalName>$(AssemblyName).editor-icon.png</LogicalName>
+      <Link>editor-icon.png</Link>
+    </EmbeddedResource>
+  </ItemGroup>
+</Project>

@@ -11,8 +11,8 @@ namespace HS2SandboxPlugin
         public string StringValue = "";
         public int IntValue;
         public bool BoolValue;
-        public List<string> ListItems = new List<string>();
-        public Dictionary<string, string> DictItems = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public List<TimelineListEntry> ListItems = new List<TimelineListEntry>();
+        public List<TimelineDictEntry> DictItems = new List<TimelineDictEntry>();
 
         public void ApplyTo(TimelineVariableStore store)
         {
@@ -30,10 +30,10 @@ namespace HS2SandboxPlugin
                     store.SetBoolExclusive(name, BoolValue);
                     break;
                 case SubTimelineParamKind.List:
-                    store.SetListExclusive(name, ListItems);
+                    store.SetListEntriesExclusive(name, ListItems);
                     break;
                 case SubTimelineParamKind.Dict:
-                    store.SetDictExclusive(name, DictItems);
+                    store.SetDictEntriesExclusive(name, DictItems);
                     break;
             }
         }
@@ -56,10 +56,10 @@ namespace HS2SandboxPlugin
                     r.BoolValue = inputs.BoolValue;
                     break;
                 case SubTimelineParamKind.List:
-                    r.ListItems = new List<string>(inputs.ListItems);
+                    r.ListItems = new List<TimelineListEntry>(inputs.ListItems);
                     break;
                 case SubTimelineParamKind.Dict:
-                    r.DictItems = new Dictionary<string, string>(inputs.Dict, StringComparer.OrdinalIgnoreCase);
+                    r.DictItems = new List<TimelineDictEntry>(inputs.DictEntries);
                     break;
             }
             return r;

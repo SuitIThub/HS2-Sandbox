@@ -38,7 +38,7 @@ namespace HS2SandboxPlugin
         private static readonly string[] RemoveSubLabels = { "By Index", "By Value", "Clear" };
 
         private string _variableName = "";
-        private readonly List<string> _values = new List<string>();
+        private readonly List<TimelineListEntry> _values = new List<TimelineListEntry>();
         private bool _useListVariable;
         private string _listVariableName = "";
         private int _modeIndex;
@@ -60,34 +60,19 @@ namespace HS2SandboxPlugin
         /// <summary>True when the value source is a list variable. The "get" mode always uses a list variable. Mutate modes never use this (they target the list named by the Variable field).</summary>
         private bool UsesListVariable => !IsMutateMode && (_useListVariable || _modeIndex == ModeGet);
 
-        /// <summary>For the list editor window. Returns a copy of the values.</summary>
-        public string[] GetValues()
+        /// <summary>For the list editor window. Returns the stored entries including unchecked items.</summary>
+        public IReadOnlyList<TimelineListEntry> GetEntries() => _values;
+
+        /// <summary>For the list editor window. Replaces the list with the given entries.</summary>
+        public void SetEntries(IReadOnlyList<TimelineListEntry> values)
         {
-            return _values.ToArray();
+            TimelineListEntry.Replace(_values, values);
         }
 
-        /// <summary>For the list editor window. Replaces the list with the given values.</summary>
-        public void SetValues(string[] values)
-        {
-            _values.Clear();
-            if (values != null)
-            {
-                foreach (string v in values)
-                {
-                    string t = (v ?? "").Trim();
-                    if (t.Length > 0)
-                        _values.Add(t);
-                }
-            }
-        }
-
-        /// <summary>Preview string for the command row: values joined with "; ", truncated.</summary>
+        /// <summary>Preview string for the command row: enabled values joined with "; ", truncated.</summary>
         public string GetValuesPreview(int maxLength = 40)
         {
-            if (_values.Count == 0) return "(empty)";
-            string joined = string.Join("; ", _values);
-            if (joined.Length <= maxLength) return joined;
-            return joined.Substring(0, maxLength - 3) + "...";
+            return TimelineListEntry.Preview(_values, maxLength);
         }
 
         public override void DrawInlineConfig(InlineDrawContext ctx)
@@ -149,7 +134,7 @@ namespace HS2SandboxPlugin
                 else
                 {
                     if (GUILayout.Button("Edit list...", GUILayout.Width(70)))
-                        ctx.OpenListEditor?.Invoke(GetValues, SetValues);
+                        ctx.OpenListEditor?.Invoke(() => _values, SetEntries);
                     GUILayout.Label(GetValuesPreview(40), GUILayout.MinWidth(60), GUILayout.ExpandWidth(true));
                 }
             }
@@ -180,7 +165,7 @@ namespace HS2SandboxPlugin
 
             var list = UsesListVariable
                 ? ctx.Variables.GetList(ctx.Variables.Interpolate(_listVariableName ?? "").Trim())
-                : new List<string>(_values);
+                : TimelineListEntry.EnabledValues(_values);
 
             string key = _variableName.Trim();
 
@@ -256,7 +241,7 @@ namespace HS2SandboxPlugin
                 return;
             }
 
-            List<string> list = ctx.Variables.GetList(listName);
+            List<TimelineListEntry> entries = ctx.Variables.GetListEntries(listName);
 
             switch (_modeIndex)
             {
@@ -268,10 +253,11 @@ namespace HS2SandboxPlugin
                         return;
                     }
                     if (_oneBased) idx -= 1;
-                    if (idx >= 0 && idx < list.Count)
-                        list[idx] = ctx.Variables.Interpolate(_valueText ?? "");
+                    int enabledCount = TimelineListEntry.EnabledCount(entries);
+                    if (idx >= 0 && idx < enabledCount)
+                        TimelineListEntry.SetEnabledAt(entries, idx, ctx.Variables.Interpolate(_valueText ?? ""));
                     else
-                        SandboxServices.Log.LogWarning($"List (set): index {(_oneBased ? idx + 1 : idx)} out of range (list '{listName}' has {list.Count} element(s)).");
+                        SandboxServices.Log.LogWarning($"List (set): index {(_oneBased ? idx + 1 : idx)} out of range (list '{listName}' has {enabledCount} element(s)).");
                     break;
                 }
                 case ModeInsert:
@@ -280,17 +266,17 @@ namespace HS2SandboxPlugin
                     switch (_subMode)
                     {
                         case 1: // append
-                            list.Add(value);
+                            TimelineListEntry.AppendEnabled(entries, value);
                             break;
                         case 2: // prepend
-                            list.Insert(0, value);
+                            TimelineListEntry.PrependEnabled(entries, value);
                             break;
                         case 3: // extend (append contents of another list named by value)
                             string srcName = value.Trim();
                             if (string.IsNullOrEmpty(srcName))
                                 SandboxServices.Log.LogWarning("List (insert/extend): source list name is empty.");
                             else
-                                list.AddRange(ctx.Variables.GetList(srcName));
+                                TimelineListEntry.ExtendEnabled(entries, ctx.Variables.GetList(srcName));
                             break;
                         default: // at index
                             if (!ctx.Variables.TryResolveIntOperand(_indexText ?? "0", out int ii))
@@ -298,8 +284,9 @@ namespace HS2SandboxPlugin
                                 ctx.PendingResolveCallback = () => ExecuteMutate(ctx, onComplete);
                                 return;
                             }
-                            ii = Math.Max(0, Math.Min(ii, list.Count));
-                            list.Insert(ii, value);
+                            int enabledCount = TimelineListEntry.EnabledCount(entries);
+                            ii = Math.Max(0, Math.Min(ii, enabledCount));
+                            TimelineListEntry.InsertEnabledAt(entries, ii, value);
                             break;
                     }
                     break;
@@ -309,11 +296,11 @@ namespace HS2SandboxPlugin
                     switch (_subMode)
                     {
                         case 2: // clear
-                            list.Clear();
+                            entries.Clear();
                             break;
                         case 1: // by value
                             string v = ctx.Variables.Interpolate(_valueText ?? "");
-                            if (!list.Remove(v))
+                            if (!TimelineListEntry.RemoveEnabledValue(entries, v))
                                 SandboxServices.Log.LogWarning($"List (remove): value \"{v}\" not found in list '{listName}'.");
                             break;
                         default: // by index
@@ -322,17 +309,16 @@ namespace HS2SandboxPlugin
                                 ctx.PendingResolveCallback = () => ExecuteMutate(ctx, onComplete);
                                 return;
                             }
-                            if (ri >= 0 && ri < list.Count)
-                                list.RemoveAt(ri);
-                            else
-                                SandboxServices.Log.LogWarning($"List (remove): index {ri} out of range (list '{listName}' has {list.Count} element(s)).");
+                            int enabledCount = TimelineListEntry.EnabledCount(entries);
+                            if (!TimelineListEntry.RemoveEnabledAt(entries, ri))
+                                SandboxServices.Log.LogWarning($"List (remove): index {ri} out of range (list '{listName}' has {enabledCount} element(s)).");
                             break;
                     }
                     break;
                 }
             }
 
-            ctx.Variables.SetList(listName, list);
+            ctx.Variables.SetListEntries(listName, entries);
             onComplete();
         }
 
@@ -344,15 +330,15 @@ namespace HS2SandboxPlugin
             {
                 string listName = store.Interpolate(_variableName ?? "").Trim();
                 if (string.IsNullOrEmpty(listName)) return;
-                List<string> list = store.GetList(listName);
+                List<TimelineListEntry> list = store.GetListEntries(listName);
                 switch (_modeIndex)
                 {
                     case ModeSet:
                     {
                         int idx = store.ResolveIntOperand(_indexText ?? "0");
                         if (_oneBased) idx -= 1;
-                        if (idx >= 0 && idx < list.Count)
-                            list[idx] = store.Interpolate(_valueText ?? "");
+                        if (idx >= 0 && idx < TimelineListEntry.EnabledCount(list))
+                            TimelineListEntry.SetEnabledAt(list, idx, store.Interpolate(_valueText ?? ""));
                         break;
                     }
                     case ModeInsert:
@@ -360,15 +346,16 @@ namespace HS2SandboxPlugin
                         string value = store.Interpolate(_valueText ?? "");
                         switch (_subMode)
                         {
-                            case 1: list.Add(value); break;
-                            case 2: list.Insert(0, value); break;
+                            case 1: TimelineListEntry.AppendEnabled(list, value); break;
+                            case 2: TimelineListEntry.PrependEnabled(list, value); break;
                             case 3:
                                 string srcName = value.Trim();
-                                if (!string.IsNullOrEmpty(srcName)) list.AddRange(store.GetList(srcName));
+                                if (!string.IsNullOrEmpty(srcName)) TimelineListEntry.ExtendEnabled(list, store.GetList(srcName));
                                 break;
                             default:
-                                int ii = Math.Max(0, Math.Min(store.ResolveIntOperand(_indexText ?? "0"), list.Count));
-                                list.Insert(ii, value);
+                                int enabledCount = TimelineListEntry.EnabledCount(list);
+                                int ii = Math.Max(0, Math.Min(store.ResolveIntOperand(_indexText ?? "0"), enabledCount));
+                                TimelineListEntry.InsertEnabledAt(list, ii, value);
                                 break;
                         }
                         break;
@@ -378,22 +365,21 @@ namespace HS2SandboxPlugin
                         switch (_subMode)
                         {
                             case 2: list.Clear(); break;
-                            case 1: list.Remove(store.Interpolate(_valueText ?? "")); break;
+                            case 1: TimelineListEntry.RemoveEnabledValue(list, store.Interpolate(_valueText ?? "")); break;
                             default:
-                                int ri = store.ResolveIntOperand(_indexText ?? "0");
-                                if (ri >= 0 && ri < list.Count) list.RemoveAt(ri);
+                                TimelineListEntry.RemoveEnabledAt(list, store.ResolveIntOperand(_indexText ?? "0"));
                                 break;
                         }
                         break;
                     }
                 }
-                store.SetList(listName, list);
+                store.SetListEntries(listName, list);
                 return;
             }
 
             var srcList = UsesListVariable
                 ? store.GetList(store.Interpolate(_listVariableName ?? "").Trim())
-                : new List<string>(_values);
+                : TimelineListEntry.EnabledValues(_values);
             // Register the variable even when the list is empty (e.g. sourced from a design-time
             // placeholder list), so downstream commands don't falsely report it as unknown.
             if (_modeIndex == ModeLength)
@@ -417,7 +403,7 @@ namespace HS2SandboxPlugin
         {
             string Esc(string s) => (s ?? "").Replace("\u0001", "").Replace("\u0002", "");
             string name = Esc(_variableName);
-            string valuesPayload = string.Join(ValuesSeparator.ToString(), _values);
+            string valuesPayload = TimelineListEntry.JoinPayload(_values, ValuesSeparator);
             string useListVar = _useListVariable ? "1" : "0";
             string listVarName = Esc(_listVariableName);
             return name + PayloadSeparator + valuesPayload + PayloadSeparator + useListVar + PayloadSeparator + listVarName + PayloadSeparator + _modeIndex
@@ -440,13 +426,7 @@ namespace HS2SandboxPlugin
             string[] p = payload.Split(PayloadSeparator);
             if (p.Length >= 1) _variableName = p[0] ?? "";
             if (p.Length >= 2)
-            {
-                foreach (string v in (p[1] ?? "").Split(ValuesSeparator))
-                {
-                    string t = (v ?? "").Trim();
-                    if (t.Length > 0) _values.Add(t);
-                }
-            }
+                TimelineListEntry.Replace(_values, TimelineListEntry.SplitPayload(p[1], ValuesSeparator));
             if (p.Length >= 3) _useListVariable = (p[2] ?? "") == "1";
             if (p.Length >= 4) _listVariableName = p[3] ?? "";
             if (p.Length >= 5 && int.TryParse(p[4], out int m) && m >= 0 && m < ModeLabels.Length) _modeIndex = m;
@@ -485,7 +465,7 @@ namespace HS2SandboxPlugin
                 if (string.IsNullOrEmpty(listVar)) return "List variable name is empty";
                 if (vars != null && !vars.HasList(listVar)) return $"List variable \"{listVar}\" not found";
             }
-            else if (_modeIndex != ModeLength && _modeIndex != ModeFind && _values.Count == 0)
+            else if (_modeIndex != ModeLength && _modeIndex != ModeFind && TimelineListEntry.EnabledCount(_values) == 0)
             {
                 return "Values list is empty";
             }

@@ -80,8 +80,28 @@ namespace HS2SandboxPlugin
                 if (_fromVariable)
                     b.Text("listVariableName", "List var", () => _listVariableName ?? "", v => _listVariableName = v);
                 else
-                    CommandWebFieldHelpers.ListText(b, "inlineNames", "Names", () => GetInlineValues(), SetInlineValues);
+                    CommandWebFieldHelpers.ListText(b, "inlineNames", "Names", () => GetInlineEntries(), SetInlineEntries);
             }
+        }
+    }
+
+    public partial class LineOfSightCommand
+    {
+        public override void AppendEditFields(CommandEditBuilder b)
+        {
+            b.Dropdown("mode", "Mode", WebModeOptions,
+                () =>
+                {
+                    int idx = IndexOfModeKey(_modeKey);
+                    return idx >= 0 ? idx + 1 : 0;
+                },
+                i =>
+                {
+                    if (i >= 1 && i <= ModeKeys.Length)
+                        _modeKey = ModeKeys[i - 1];
+                });
+            b.Text("modeKey", "Key / var", () => _modeKey ?? "", v => _modeKey = v,
+                "Front, Follow, Avert, Fixed, Adjust, 0–4, [var], or a string variable name");
         }
     }
 

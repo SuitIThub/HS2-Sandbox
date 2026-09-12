@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Studio;
 using UnityEngine;
 
@@ -16,6 +15,7 @@ namespace HS2SandboxPlugin
 
         private static bool _fetched;
         private static readonly List<ClothingPartEntry> Parts = new List<ClothingPartEntry>();
+        private static string[] _partNames = Array.Empty<string>();
 
         public static bool IsFetched => _fetched;
 
@@ -29,6 +29,7 @@ namespace HS2SandboxPlugin
         {
             _fetched = false;
             Parts.Clear();
+            _partNames = Array.Empty<string>();
         }
 
         private static void Fetch()
@@ -52,6 +53,9 @@ namespace HS2SandboxPlugin
             AddDetail("Socks", 6, 2);
             AddDetail("Shoes", 7, 2);
 
+            _partNames = new string[Parts.Count];
+            for (int i = 0; i < Parts.Count; i++)
+                _partNames[i] = Parts[i].DisplayName;
             _fetched = true;
         }
 
@@ -60,16 +64,12 @@ namespace HS2SandboxPlugin
             Parts.Add(new ClothingPartEntry(displayName, stateCount, clothingTypeIndex));
         }
 
-        public static IReadOnlyList<string> GetPartNames()
-        {
-            return Parts.Select(p => p.DisplayName).ToList();
-        }
+        public static IReadOnlyList<string> GetPartNames() => _partNames;
 
         public static int GetStateCount(string partKey)
         {
-            if (string.IsNullOrEmpty(partKey)) return 2;
-            var entry = Parts.FirstOrDefault(p => string.Equals(p.DisplayName, partKey, StringComparison.OrdinalIgnoreCase));
-            return entry?.StateCount ?? 2;
+            var entry = FindPart(partKey);
+            return entry != null ? entry.StateCount : 2;
         }
 
         public static bool PressState(string partKey, int stateIndex)
@@ -77,7 +77,7 @@ namespace HS2SandboxPlugin
             if (string.IsNullOrEmpty(partKey)) return false;
             if (!_fetched) Fetch();
 
-            var entry = Parts.FirstOrDefault(p => string.Equals(p.DisplayName, partKey, StringComparison.OrdinalIgnoreCase));
+            var entry = FindPart(partKey);
             if (entry == null)
                 return false;
 
@@ -105,6 +105,17 @@ namespace HS2SandboxPlugin
                 if (ok) any = true;
             }
             return any;
+        }
+
+        private static ClothingPartEntry? FindPart(string? partKey)
+        {
+            if (string.IsNullOrEmpty(partKey)) return null;
+            for (int i = 0; i < Parts.Count; i++)
+            {
+                if (string.Equals(Parts[i].DisplayName, partKey, StringComparison.OrdinalIgnoreCase))
+                    return Parts[i];
+            }
+            return null;
         }
 
         private sealed class ClothingPartEntry

@@ -1,14 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
-using UnityEngine;
 
 namespace HS2SandboxPlugin
 {
@@ -18,10 +16,9 @@ namespace HS2SandboxPlugin
         public static bool IsMainThread => Thread.CurrentThread.ManagedThreadId == _mainThreadId;
         private static int _mainThreadId;
 
-        private HttpListener? _listener;
+        private TimelineWebTlsListener? _httpListener;
         private TimelineWebTlsListener? _tlsListener;
         private TimelineWebProxyLauncher? _proxyLauncher;
-        private Thread? _thread;
         private volatile bool _running;
         private TimelineWebConfig _config = new();
         private readonly List<SseClient> _sseClients = new();
@@ -84,13 +81,12 @@ namespace HS2SandboxPlugin
 
                 // The external proxy needs the plain-HTTP upstream, so keep HTTP on when the proxy fronts,
                 // even if "Tunnel only (disable HTTP)" was set for the in-process listener.
+                // User-mode TcpListener (not HttpListener/HTTP.sys) so a Studio crash releases the port.
                 if (proxyFronts || !_config.Tls.Enabled || !_config.Tls.HttpDisabled)
                 {
-                    _listener = new HttpListener();
-                    if (!TryStartListener(_listener, _config, out string? startHint))
-                        throw new InvalidOperationException(startHint ?? "HttpListener.Start failed");
-                    _thread = new Thread(ListenLoop) { IsBackground = true, Name = "TimelineWebServer" };
-                    _thread.Start();
+                    _httpListener = new TimelineWebTlsListener(
+                        this, null, _config.Bind, _config.Port, plainHttpOnly: true, _requestSlots, "HTTP");
+                    _httpListener.Start();
                 }
 
                 _running = true;
@@ -108,121 +104,15 @@ namespace HS2SandboxPlugin
             {
                 LastError = ex.Message;
                 SandboxServices.Log.LogError($"Timeline Web UI start failed: {ex.Message}");
-                if (ex is HttpListenerException)
+                if (ex is SocketException)
                 {
                     SandboxServices.Log.LogError(
-                        "Timeline Web UI: if access was denied, run as admin once: " +
-                        $"netsh http add urlacl url=http://+:{_config.Port}/ user=Everyone");
+                        $"Timeline Web UI: port {_config.Port} is already in use. Close the other process " +
+                        "or change the HTTP port. After a previous HttpListener crash the old kernel " +
+                        "reservation may still hold the port until a reboot; new crashes no longer do that.");
                 }
                 Stop();
             }
-        }
-
-        private static bool TryStartListener(HttpListener listener, TimelineWebConfig config, out string? hint)
-        {
-            hint = null;
-            int port = config.Port;
-            string host = NormalizeBindHost(config.Bind);
-
-            var attempts = new List<(string label, int mode)>();
-            if (host != "+")
-            {
-                attempts.Add((host, -1));
-            }
-            else
-            {
-                attempts.Add(("all interfaces", 0));
-                attempts.Add(("local IPs only", 1));
-                attempts.Add(("loopback only", 2));
-            }
-
-            foreach (var (label, mode) in attempts)
-            {
-                listener.Prefixes.Clear();
-                if (host != "+")
-                {
-                    listener.Prefixes.Add($"http://{host}:{port}/");
-                }
-                else if (mode == 2)
-                {
-                    listener.Prefixes.Add($"http://127.0.0.1:{port}/");
-                }
-                else
-                {
-                    AddWildcardPrefixes(listener, port, includeWildcard: mode == 0);
-                }
-
-                try
-                {
-                    listener.Start();
-                    if (label == "loopback only")
-                    {
-                        SandboxServices.Log.LogWarning(
-                            "Timeline Web UI: listening on 127.0.0.1 only — use Open on this PC or fix URL ACL for LAN access.");
-                    }
-                    else if (label == "local IPs only")
-                    {
-                        SandboxServices.Log.LogInfo("Timeline Web UI: bound to local interface IPs (no + wildcard).");
-                    }
-                    return true;
-                }
-                catch (HttpListenerException ex)
-                {
-                    hint = ex.Message;
-                }
-            }
-
-            hint = (hint ?? "HttpListener.Start failed") +
-                   $". Try (admin): netsh http add urlacl url=http://+:{port}/ user=Everyone";
-            return false;
-        }
-
-        private static void AddWildcardPrefixes(HttpListener listener, int port, bool includeWildcard)
-        {
-            var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            void TryAdd(string h)
-            {
-                if (string.IsNullOrEmpty(h) || !added.Add(h)) return;
-                listener.Prefixes.Add($"http://{h}:{port}/");
-            }
-
-            if (includeWildcard) TryAdd("+");
-            TryAdd("127.0.0.1");
-            TryAdd("localhost");
-            foreach (string ip in GetAllLocalIPv4())
-                TryAdd(ip);
-
-            if (!includeWildcard && added.Count == 0)
-                TryAdd("127.0.0.1");
-        }
-
-        private static string NormalizeBindHost(string bind)
-        {
-            if (string.IsNullOrWhiteSpace(bind)) return "+";
-            bind = bind.Trim();
-            if (bind == "0.0.0.0" || bind == "*" || bind.Equals("any", StringComparison.OrdinalIgnoreCase))
-                return "+";
-            return bind;
-        }
-
-        private static IEnumerable<string> GetAllLocalIPv4()
-        {
-            var ips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
-                {
-                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                    foreach (var addr in ni.GetIPProperties().UnicastAddresses)
-                    {
-                        if (addr.Address.AddressFamily == AddressFamily.InterNetwork)
-                            ips.Add(addr.Address.ToString());
-                    }
-                }
-            }
-            catch { }
-            return ips;
         }
 
         public void Stop()
@@ -230,8 +120,8 @@ namespace HS2SandboxPlugin
             _running = false;
             _proxyLauncher?.Stop();
             _proxyLauncher = null;
-            try { _listener?.Stop(); } catch { }
-            _listener = null;
+            try { _httpListener?.Stop(); } catch { }
+            _httpListener = null;
             _tlsListener?.Stop();
             _tlsListener = null;
             lock (_sseLock) _sseClients.Clear();
@@ -296,38 +186,6 @@ namespace HS2SandboxPlugin
             }
             catch { }
             return linkLocal;
-        }
-
-        private void ListenLoop()
-        {
-            while (_running && _listener != null)
-            {
-                try
-                {
-                    var ctx = _listener.GetContext();
-                    if (!_requestSlots.Wait(0))
-                    {
-                        try
-                        {
-                            var busy = TimelineWebHttpContext.FromHttpListener(ctx);
-                            busy.WriteText(503, "Server busy");
-                        }
-                        catch { }
-                        continue;
-                    }
-                    ThreadPool.QueueUserWorkItem(_ =>
-                    {
-                        try { HandleRequest(TimelineWebHttpContext.FromHttpListener(ctx)); }
-                        finally { _requestSlots.Release(); }
-                    });
-                }
-                catch (HttpListenerException) { break; }
-                catch (ObjectDisposedException) { break; }
-                catch (Exception ex)
-                {
-                    if (_running) SandboxServices.Log.LogWarning($"TimelineWebServer: {ex.Message}");
-                }
-            }
         }
 
         internal void HandleRequest(TimelineWebHttpContext ctx)

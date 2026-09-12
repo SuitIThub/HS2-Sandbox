@@ -35,6 +35,13 @@ namespace HS2SandboxPlugin
             public const int Main = 2012;
         }
 
+        internal static class FileEditor
+        {
+            public const int Main = 2013;
+            public const int FileBrowser = 2014;
+            public const int Confirm = 2015;
+        }
+
         internal static class PoseBrowser
         {
             public const int Main = 2020;

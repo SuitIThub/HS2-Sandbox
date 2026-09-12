@@ -1,5 +1,3 @@
-using System.Net;
-
 namespace HS2SandboxPlugin
 {
     internal static class TimelineWebAuth
@@ -13,15 +11,6 @@ namespace HS2SandboxPlugin
                 || path == "/manifest.webmanifest" || path == "/sw.js"
                 || path == "/icon-192.png" || path == "/icon-512.png"
                 || path == "/favicon.ico";
-        }
-
-        public static bool IsAuthorized(HttpListenerRequest request, TimelineWebConfig config)
-        {
-            return IsAuthorized(
-                request.Url?.AbsolutePath ?? "/",
-                request.QueryString ?? new System.Collections.Specialized.NameValueCollection(),
-                request.Headers,
-                config);
         }
 
         public static bool IsAuthorized(TimelineWebHttpContext ctx, TimelineWebConfig config)

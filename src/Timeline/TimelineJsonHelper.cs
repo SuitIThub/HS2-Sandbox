@@ -168,8 +168,8 @@ namespace HS2SandboxPlugin
             sb.Append("\"s\":\"").Append(EscapeJsonString(p.StringText)).Append('"');
             sb.Append(",\"i\":\"").Append(EscapeJsonString(p.IntText)).Append('"');
             sb.Append(",\"b\":").Append(p.BoolValue ? "true" : "false");
-            sb.Append(",\"l\":\"").Append(EscapeJsonString(string.Join("\u0002", p.ListItems))).Append('"');
-            sb.Append(",\"d\":\"").Append(EscapeJsonString(SubTimelineParamInputs.SerializeDictLines(p.Dict))).Append('"');
+            sb.Append(",\"l\":\"").Append(EscapeJsonString(TimelineListEntry.JoinPayload(p.ListItems, '\u0002'))).Append('"');
+            sb.Append(",\"d\":\"").Append(EscapeJsonString(SubTimelineParamInputs.SerializeDictPayload(p.DictEntries))).Append('"');
             sb.Append('}');
         }
 
@@ -189,21 +189,12 @@ namespace HS2SandboxPlugin
             if (TryParseJsonBoolValue(obj, "b", out bool b)) into.BoolValue = b;
             if (TryParseJsonStringValue(obj, "l", out string? l))
             {
-                into.ListItems.Clear();
-                string l2 = l ?? "";
-                if (l2.Length > 0)
-                {
-                    foreach (string part in l2.Split('\u0002'))
-                    {
-                        if (!string.IsNullOrEmpty(part)) into.ListItems.Add(part);
-                    }
-                }
+                TimelineListEntry.Replace(into.ListItems, TimelineListEntry.SplitPayload(l ?? "", '\u0002'));
             }
             if (TryParseJsonStringValue(obj, "d", out string? d))
             {
-                into.Dict.Clear();
-                foreach (var kv in SubTimelineParamInputs.ParseDictLines(d ?? ""))
-                    into.Dict[kv.Key] = kv.Value;
+                into.DictEntries.Clear();
+                into.DictEntries.AddRange(SubTimelineParamInputs.ParseDictPayload(d ?? ""));
             }
         }
 

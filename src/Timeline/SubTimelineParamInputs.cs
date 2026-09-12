@@ -10,49 +10,44 @@ namespace HS2SandboxPlugin
         public string StringText = "";
         public string IntText = "0";
         public bool BoolValue;
-        public List<string> ListItems { get; } = new List<string>();
-        public Dictionary<string, string> Dict { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public List<TimelineListEntry> ListItems { get; } = new List<TimelineListEntry>();
+        public List<TimelineDictEntry> DictEntries { get; } = new List<TimelineDictEntry>();
 
         public void ClearList() => ListItems.Clear();
 
-        public void SetListFromArray(string[]? values)
+        public void SetListFromEntries(IEnumerable<TimelineListEntry>? values)
         {
-            ListItems.Clear();
-            if (values == null) return;
-            foreach (string v in values)
-            {
-                string t = (v ?? "").Trim();
-                if (t.Length > 0) ListItems.Add(t);
-            }
+            TimelineListEntry.Replace(ListItems, values);
         }
 
-        public static string SerializeDictLines(Dictionary<string, string> dict)
+        public static string SerializeDictLines(IReadOnlyList<TimelineDictEntry> entries)
+            => TimelineDictEntry.ToEditText(entries);
+
+        public static List<TimelineDictEntry> ParseDictLines(string text)
+            => TimelineDictEntry.ParseEditText(text);
+
+        /// <summary>Legacy newline <c>key=value</c> form used by older subtimeline JSON.</summary>
+        public static string SerializeDictPayload(IReadOnlyList<TimelineDictEntry> entries)
         {
-            if (dict == null || dict.Count == 0) return "";
-            var lines = new StringBuilder();
-            foreach (var kv in dict)
+            if (entries == null || entries.Count == 0) return "";
+            var sb = new StringBuilder();
+            for (int i = 0; i < entries.Count; i++)
             {
-                if (lines.Length > 0) lines.Append('\n');
-                lines.Append(kv.Key).Append('=').Append(kv.Value);
+                string k = (entries[i].Key ?? "").Trim();
+                if (k.Length == 0) continue;
+                if (sb.Length > 0) sb.Append('\n');
+                if (!entries[i].Enabled) sb.Append(TimelineListEntry.DisabledPrefix);
+                sb.Append(k).Append('=').Append(entries[i].Value ?? "");
             }
-            return lines.ToString();
+            return sb.ToString();
         }
 
-        public static Dictionary<string, string> ParseDictLines(string text)
+        public static List<TimelineDictEntry> ParseDictPayload(string text)
         {
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrEmpty(text)) return dict;
-            foreach (string line in text.Split(new[] { '\r', '\n' }, StringSplitOptions.None))
-            {
-                string trimmed = line.Trim();
-                if (trimmed.Length == 0) continue;
-                int eq = trimmed.IndexOf('=');
-                if (eq < 0) continue;
-                string k = trimmed.Substring(0, eq).Trim();
-                string v = trimmed.Substring(eq + 1);
-                if (k.Length > 0) dict[k] = v;
-            }
-            return dict;
+            if (string.IsNullOrEmpty(text)) return new List<TimelineDictEntry>();
+            if (text.IndexOf('\u0002') >= 0 || text.IndexOf('\u0003') >= 0)
+                return TimelineDictEntry.SplitPayload(text, '\u0002', '\u0003');
+            return TimelineDictEntry.SplitPayload(text, '\n', '=');
         }
     }
 }

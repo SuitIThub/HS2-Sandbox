@@ -1014,8 +1014,7 @@
     const name = esc(r.name);
     const type = esc(r.type);
     if (r.type === 'list' || r.type === 'dict') {
-      const hint = r.type === 'list' ? 'One item per line' : 'key=value per line';
-      return `<textarea class="var-edit-area var-val" rows="4" data-name="${name}" data-type="${type}" placeholder="${hint}">${esc(r.editText || '')}</textarea>`;
+      return selectableEditor(r);
     }
     if (r.type === 'bool') {
       const isTrue = r.value === 'True' || r.value === 'true';
@@ -1025,6 +1024,69 @@
       </select>`;
     }
     return `<input class="var-val" data-name="${name}" data-type="${type}" value="${esc(r.value)}" />`;
+  }
+
+  function parseSelectableLine(raw, isDict) {
+    const t = String(raw || '').trim();
+    if (!t) return null;
+    let enabled = true;
+    let rest = t;
+    if (/^\[x\]/i.test(t)) { enabled = true; rest = t.slice(3).trim(); }
+    else if (t.startsWith('[ ]') || t.startsWith('[]')) {
+      enabled = false;
+      rest = t.slice(t.startsWith('[ ]') ? 3 : 2).trim();
+    }
+    if (!rest) return null;
+    if (isDict) {
+      const eq = rest.indexOf('=');
+      if (eq < 0) return null;
+      return { enabled, key: rest.slice(0, eq).trim(), value: rest.slice(eq + 1) };
+    }
+    return { enabled, value: rest };
+  }
+
+  function selectableRowHtml(isDict, row) {
+    const checked = row && row.enabled === false ? '' : ' checked';
+    if (isDict) {
+      return `<div class="var-sel-row">
+        <input type="checkbox"${checked} title="Used by the timeline" />
+        <input class="var-sel-key" type="text" value="${esc(row && row.key || '')}" placeholder="key" />
+        <span class="var-sel-eq">=</span>
+        <input class="var-sel-val" type="text" value="${esc(row && row.value || '')}" placeholder="value" />
+        <button type="button" class="var-sel-del" title="Remove">X</button>
+      </div>`;
+    }
+    return `<div class="var-sel-row">
+      <input type="checkbox"${checked} title="Used by the timeline" />
+      <input class="var-sel-val" type="text" value="${esc(row && row.value || '')}" placeholder="item" />
+      <button type="button" class="var-sel-del" title="Remove">X</button>
+    </div>`;
+  }
+
+  function selectableEditor(r) {
+    const isDict = r.type === 'dict';
+    const rows = String(r.editText || '').split(/\r?\n/).map(line => parseSelectableLine(line, isDict)).filter(Boolean);
+    const body = rows.map(row => selectableRowHtml(isDict, row)).join('');
+    return `<div class="var-sel" data-name="${esc(r.name)}" data-type="${esc(r.type)}">
+      ${body}
+      <button type="button" class="var-sel-add">Add</button>
+    </div>`;
+  }
+
+  function serializeSelectable(el) {
+    const isDict = el.dataset.type === 'dict';
+    return [...el.querySelectorAll('.var-sel-row')].map(row => {
+      const on = row.querySelector('input[type="checkbox"]').checked;
+      const prefix = on ? '[x] ' : '[ ] ';
+      if (isDict) {
+        const key = (row.querySelector('.var-sel-key')?.value || '').trim();
+        if (!key) return '';
+        return prefix + key + '=' + (row.querySelector('.var-sel-val')?.value || '');
+      }
+      const val = (row.querySelector('.var-sel-val')?.value || '').trim();
+      if (!val) return '';
+      return prefix + val;
+    }).filter(Boolean).join('\n');
   }
 
   function saveVariable(apiPath, el) {
@@ -1048,6 +1110,31 @@
       } else {
         el.addEventListener('change', save);
       }
+    });
+    panel.querySelectorAll(`table[data-scope="${scope}"] .var-sel`).forEach(el => {
+      const save = () => api(apiPath, {
+        method: 'PUT',
+        body: JSON.stringify({
+          action: 'set',
+          name: el.dataset.name,
+          type: el.dataset.type,
+          value: serializeSelectable(el),
+        }),
+      }).catch(e => console.warn(e));
+      el.addEventListener('change', save);
+      el.addEventListener('focusout', save);
+      el.querySelectorAll('.var-sel-add').forEach(btn => {
+        btn.onclick = () => {
+          btn.insertAdjacentHTML('beforebegin', selectableRowHtml(el.dataset.type === 'dict', { enabled: true, key: '', value: '' }));
+        };
+      });
+      el.addEventListener('click', ev => {
+        const del = ev.target.closest('.var-sel-del');
+        if (!del) return;
+        const row = del.closest('.var-sel-row');
+        if (row) row.remove();
+        save();
+      });
     });
     panel.querySelectorAll(`table[data-scope="${scope}"] .var-del`).forEach(btn => {
       btn.onclick = () => api(apiPath, {

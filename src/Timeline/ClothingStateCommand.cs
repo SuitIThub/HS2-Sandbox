@@ -13,6 +13,7 @@ namespace HS2SandboxPlugin
         private const char PayloadSeparator = '\u0001';
 
         private static readonly string[] StateLabels = { "On", "Half", "Off" };
+        private static readonly string[] TwoStateLabels = { "On", "Off" };
 
         public override string TypeId => "clothing_state";
         public override string GetDisplayLabel() => $"Clothing";
@@ -83,7 +84,7 @@ namespace HS2SandboxPlugin
             else
             {
                 int twoState = Math.Max(0, Math.Min(1, _stateIndex));
-                twoState = GUILayout.SelectionGrid(twoState, new[] { "On", "Off" }, 2, GUILayout.MinWidth(80));
+                twoState = GUILayout.SelectionGrid(twoState, TwoStateLabels, 2, GUILayout.MinWidth(80));
                 _stateIndex = twoState;
             }
 

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace HS2SandboxPlugin
@@ -25,8 +27,8 @@ namespace HS2SandboxPlugin
         private readonly Dictionary<string, string> _strings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _ints = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, bool> _bools = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, List<string>> _lists = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, Dictionary<string, string>> _dicts = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<TimelineListEntry>> _lists = new Dictionary<string, List<TimelineListEntry>>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, List<TimelineDictEntry>> _dicts = new Dictionary<string, List<TimelineDictEntry>>(StringComparer.OrdinalIgnoreCase);
 
         public void SetString(string name, string value)
         {
@@ -112,12 +114,18 @@ namespace HS2SandboxPlugin
 
         public void SetList(string name, IReadOnlyList<string> values)
         {
+            SetListEntries(name, TimelineListEntry.FromStrings(values, enabled: true));
+        }
+
+        /// <summary>Replaces the list including per-item enabled flags (unchecked items stay stored but are hidden from <see cref="GetList"/>).</summary>
+        public void SetListEntries(string name, IReadOnlyList<TimelineListEntry> entries)
+        {
             if (string.IsNullOrEmpty(name)) return;
-            var list = new List<string>();
-            if (values != null)
+            var list = new List<TimelineListEntry>();
+            if (entries != null)
             {
-                foreach (string v in values)
-                    list.Add(v ?? "");
+                for (int i = 0; i < entries.Count; i++)
+                    list.Add(new TimelineListEntry(entries[i].Value ?? "", entries[i].Enabled));
             }
             _lists[name.Trim()] = list;
         }
@@ -134,10 +142,30 @@ namespace HS2SandboxPlugin
             SetList(k, values);
         }
 
+        public void SetListEntriesExclusive(string name, IReadOnlyList<TimelineListEntry> entries)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            string k = name.Trim();
+            _strings.Remove(k);
+            _ints.Remove(k);
+            _bools.Remove(k);
+            _dicts.Remove(k);
+            SetListEntries(k, entries);
+        }
+
+        /// <summary>Enabled items only — what timeline commands iterate. Unchecked entries are omitted.</summary>
         public List<string> GetList(string name)
         {
-            if (string.IsNullOrEmpty(name)) return new List<string>();
-            return _lists.TryGetValue(name.Trim(), out var list) ? new List<string>(list) : new List<string>();
+            return TimelineListEntry.EnabledValues(GetListEntries(name));
+        }
+
+        /// <summary>Full list including unchecked items, for editors.</summary>
+        public List<TimelineListEntry> GetListEntries(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return new List<TimelineListEntry>();
+            return _lists.TryGetValue(name.Trim(), out var list)
+                ? new List<TimelineListEntry>(list)
+                : new List<TimelineListEntry>();
         }
 
         public bool HasList(string name)
@@ -148,15 +176,38 @@ namespace HS2SandboxPlugin
 
         // ── Dict ────────────────────────────────────────────────────────────────
 
-        /// <summary>Replaces the entire dictionary variable with the given contents (shallow-copied). Creates it if absent.</summary>
+        /// <summary>Replaces the entire dictionary variable with the given contents (all keys enabled). Creates it if absent.</summary>
         public void SetDict(string name, Dictionary<string, string> value)
         {
-            if (string.IsNullOrEmpty(name)) return;
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var entries = new List<TimelineDictEntry>();
             if (value != null)
+            {
                 foreach (var kv in value)
-                    dict[kv.Key ?? ""] = kv.Value ?? "";
-            _dicts[name.Trim()] = dict;
+                {
+                    string k = (kv.Key ?? "").Trim();
+                    if (k.Length > 0)
+                        entries.Add(new TimelineDictEntry(k, kv.Value ?? "", true));
+                }
+            }
+            SetDictEntries(name, entries);
+        }
+
+        /// <summary>Replaces the dictionary including per-key enabled flags.</summary>
+        public void SetDictEntries(string name, IReadOnlyList<TimelineDictEntry> entries)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            var list = new List<TimelineDictEntry>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (entries != null)
+            {
+                for (int i = 0; i < entries.Count; i++)
+                {
+                    string k = (entries[i].Key ?? "").Trim();
+                    if (k.Length == 0 || !seen.Add(k)) continue;
+                    list.Add(new TimelineDictEntry(k, entries[i].Value ?? "", entries[i].Enabled));
+                }
+            }
+            _dicts[name.Trim()] = list;
         }
 
         /// <summary>Clears string/int/bool/list for this name, then sets the dict variable.</summary>
@@ -171,43 +222,92 @@ namespace HS2SandboxPlugin
             SetDict(k, value);
         }
 
-        /// <summary>Sets a single key inside a dictionary variable. The dictionary is created if it does not exist.</summary>
+        public void SetDictEntriesExclusive(string name, IReadOnlyList<TimelineDictEntry> entries)
+        {
+            if (string.IsNullOrEmpty(name)) return;
+            string k = name.Trim();
+            _strings.Remove(k);
+            _ints.Remove(k);
+            _bools.Remove(k);
+            _lists.Remove(k);
+            SetDictEntries(k, entries);
+        }
+
+        /// <summary>Sets a single key inside a dictionary variable. The dictionary is created if it does not exist. The key is enabled.</summary>
         public void SetDictValue(string name, string key, string value)
         {
             if (string.IsNullOrEmpty(name)) return;
             string trimmedName = name.Trim();
-            if (!_dicts.TryGetValue(trimmedName, out var dict))
+            string k = (key ?? "").Trim();
+            if (!_dicts.TryGetValue(trimmedName, out var list))
             {
-                dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-                _dicts[trimmedName] = dict;
+                list = new List<TimelineDictEntry>();
+                _dicts[trimmedName] = list;
             }
-            dict[key ?? ""] = value ?? "";
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (string.Equals(list[i].Key, k, StringComparison.OrdinalIgnoreCase))
+                {
+                    list[i] = new TimelineDictEntry(k, value ?? "", true);
+                    return;
+                }
+            }
+            list.Add(new TimelineDictEntry(k, value ?? "", true));
         }
 
-        /// <summary>Returns the raw string value for the given key, or empty string if the dict or key is absent.</summary>
+        /// <summary>Returns the raw string value for the given key, or empty string if the dict or key is absent (or unchecked).</summary>
         public string GetDictValue(string name, string key)
         {
             TryGetDictValue(name, key, out string v);
-            return v;
+            return v ?? "";
         }
 
-        /// <summary>Tries to read a key from a dictionary variable. Returns false when the dict or key is absent.</summary>
+        /// <summary>
+        /// Tries to read a key from a dictionary variable. Unchecked keys are treated as absent.
+        /// When the dict variable itself is missing, <paramref name="value"/> is "" (same as before).
+        /// When the dict exists but the key is absent or unchecked, <paramref name="value"/> is null
+        /// so <c>value ?? key</c> in List Apply Dict keeps the original key.
+        /// </summary>
         public bool TryGetDictValue(string name, string key, out string value)
         {
             value = "";
             if (string.IsNullOrEmpty(name)) return false;
-            if (!_dicts.TryGetValue(name.Trim(), out var dict)) return false;
-            return dict.TryGetValue(key ?? "", out value!);
+            if (!_dicts.TryGetValue(name.Trim(), out var list)) return false;
+            string k = key ?? "";
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (!string.Equals(list[i].Key, k, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!list[i].Enabled)
+                {
+                    value = null!;
+                    return false;
+                }
+                value = list[i].Value ?? "";
+                return true;
+            }
+            value = null!;
+            return false;
         }
 
-        /// <summary>Returns a shallow copy of the dictionary variable, or an empty dictionary if absent.</summary>
+        /// <summary>Enabled entries only — what timeline commands see.</summary>
         public Dictionary<string, string> GetDict(string name)
         {
-            if (string.IsNullOrEmpty(name))
-                return new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            return _dicts.TryGetValue(name.Trim(), out var d)
-                ? new Dictionary<string, string>(d, StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in GetDictEntries(name))
+            {
+                if (e.Enabled && !string.IsNullOrEmpty(e.Key))
+                    dict[e.Key] = e.Value ?? "";
+            }
+            return dict;
+        }
+
+        /// <summary>Full dictionary including unchecked keys, for editors.</summary>
+        public List<TimelineDictEntry> GetDictEntries(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return new List<TimelineDictEntry>();
+            return _dicts.TryGetValue(name.Trim(), out var list)
+                ? new List<TimelineDictEntry>(list)
+                : new List<TimelineDictEntry>();
         }
 
         public bool HasDict(string name)
@@ -219,7 +319,13 @@ namespace HS2SandboxPlugin
         public IEnumerable<(string name, Dictionary<string, string> value)> GetAllDicts()
         {
             foreach (var kv in _dicts)
-                yield return (kv.Key, new Dictionary<string, string>(kv.Value, StringComparer.OrdinalIgnoreCase));
+                yield return (kv.Key, GetDict(kv.Key));
+        }
+
+        public IEnumerable<(string name, List<TimelineDictEntry> value)> GetAllDictEntries()
+        {
+            foreach (var kv in _dicts)
+                yield return (kv.Key, new List<TimelineDictEntry>(kv.Value));
         }
 
         // ── Checkpoints ──────────────────────────────────────────────────────────
@@ -262,6 +368,7 @@ namespace HS2SandboxPlugin
             _bools.Clear();
             _lists.Clear();
             _dicts.Clear();
+            _checkpointNames.Clear();
         }
 
         /// <summary>
@@ -278,10 +385,10 @@ namespace HS2SandboxPlugin
                 SetInt(n, v);
             foreach (var (n, v) in other.GetAllBools())
                 SetBool(n, v);
-            foreach (var (n, list) in other.GetAllLists())
-                SetList(n, list);
-            foreach (var (n, dict) in other.GetAllDicts())
-                SetDict(n, dict);
+            foreach (var (n, list) in other.GetAllListEntries())
+                SetListEntries(n, list);
+            foreach (var (n, dict) in other.GetAllDictEntries())
+                SetDictEntries(n, dict);
             foreach (string name in other._checkpointNames)
                 RegisterCheckpoint(name);
         }
@@ -307,7 +414,13 @@ namespace HS2SandboxPlugin
         public IEnumerable<(string name, List<string> value)> GetAllLists()
         {
             foreach (var kv in _lists)
-                yield return (kv.Key, kv.Value != null ? new List<string>(kv.Value) : new List<string>());
+                yield return (kv.Key, TimelineListEntry.EnabledValues(kv.Value));
+        }
+
+        public IEnumerable<(string name, List<TimelineListEntry> value)> GetAllListEntries()
+        {
+            foreach (var kv in _lists)
+                yield return (kv.Key, kv.Value != null ? new List<TimelineListEntry>(kv.Value) : new List<TimelineListEntry>());
         }
 
         /// <summary>
@@ -385,6 +498,75 @@ namespace HS2SandboxPlugin
                 if (_ints.TryGetValue(name, out int n)) return n.ToString();
                 return "";
             });
+        }
+
+        /// <summary>
+        /// Resolves a condition/text operand: bare string/int/bool variable name, <c>[interpolation]</c>, or a literal.
+        /// Trims, strips wrapping quotes, and drops invisible format/control characters so list values compare cleanly.
+        /// </summary>
+        public string ResolveStringOperand(string? operand)
+        {
+            string key = (operand ?? "").Trim();
+            if (key.Length == 0) return "";
+
+            string resolved;
+            if (key.IndexOf('[') < 0 && (HasString(key) || HasBool(key) || HasInt(key)))
+                resolved = ConvertScalarToString(key) ?? "";
+            else
+                resolved = Interpolate(key) ?? "";
+
+            return StripWrappingQuotes(StripInvisibleChars(resolved.Trim()));
+        }
+
+        /// <summary>True when the resolved text is an int or bool-like value (for choosing numeric vs string comparison).</summary>
+        public static bool TryParseNumericOperand(string? text, out int value)
+        {
+            value = 0;
+            string t = StripWrappingQuotes(StripInvisibleChars((text ?? "").Trim()));
+            if (t.Length == 0) return false;
+            if (int.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out value)) return true;
+            if (TryParseBoolText(t, out bool b))
+            {
+                value = b ? 1 : 0;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>Removes a matching pair of <c>"</c> or <c>'</c> around a value.</summary>
+        public static string StripWrappingQuotes(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s ?? "";
+            s = s.Trim();
+            if (s.Length >= 2 &&
+                ((s[0] == '"' && s[s.Length - 1] == '"') || (s[0] == '\'' && s[s.Length - 1] == '\'')))
+                return s.Substring(1, s.Length - 2).Trim();
+            return s;
+        }
+
+        /// <summary>Drops control and Unicode format chars (BOM, zero-width, list disabled-prefix leftovers) that Unity TextFields hide.</summary>
+        public static string StripInvisibleChars(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return s ?? "";
+            bool any = false;
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (IsInvisibleChar(s[i])) { any = true; break; }
+            }
+            if (!any) return s;
+            var sb = new StringBuilder(s.Length);
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (!IsInvisibleChar(s[i])) sb.Append(s[i]);
+            }
+            return sb.ToString();
+        }
+
+        private static bool IsInvisibleChar(char c)
+        {
+            if (char.IsControl(c)) return true;
+            UnicodeCategory cat = char.GetUnicodeCategory(c);
+            return cat == UnicodeCategory.Format || cat == UnicodeCategory.NonSpacingMark;
         }
 
         /// <summary>
@@ -515,15 +697,12 @@ namespace HS2SandboxPlugin
                 list.Add((kv.Key, "bool", kv.Value ? "True" : "False"));
             foreach (var kv in _lists)
             {
-                int n = kv.Value?.Count ?? 0;
-                string value = n == 0 ? "(empty)" : n == 1 ? kv.Value![0] : $"{n} items";
-                if (value.Length > 80) value = value.Substring(0, 77) + "...";
+                string value = TimelineListEntry.Preview(kv.Value, 80);
                 list.Add((kv.Key, "list", value));
             }
             foreach (var kv in _dicts)
             {
-                int n = kv.Value?.Count ?? 0;
-                string value = n == 0 ? "(empty)" : $"{n} entries";
+                string value = TimelineDictEntry.Preview(kv.Value);
                 list.Add((kv.Key, "dict", value));
             }
             list.Sort((a, b) => string.Compare(a.Item1, b.Item1, StringComparison.OrdinalIgnoreCase));

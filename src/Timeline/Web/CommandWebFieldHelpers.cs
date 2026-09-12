@@ -6,16 +6,9 @@ namespace HS2SandboxPlugin
 {
     internal static class CommandWebFieldHelpers
     {
-        public static void ListText(CommandEditBuilder b, string id, string label, Func<string[]> get, Action<string[]> set, string? hint = "One item per line")
+        public static void ListText(CommandEditBuilder b, string id, string label, Func<IReadOnlyList<TimelineListEntry>> get, Action<IReadOnlyList<TimelineListEntry>> set, string? hint = "One item per line. Uncheck with a [ ] prefix; [x] (or no prefix) is used by the timeline.")
         {
-            b.TextArea(id, label, () => string.Join("\n", get()), v =>
-            {
-                var items = (v ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                    .Select(s => s.Trim())
-                    .Where(s => s.Length > 0)
-                    .ToArray();
-                set(items);
-            }, hint);
+            b.TextArea(id, label, () => TimelineListEntry.ToEditText(get()), v => set(TimelineListEntry.ParseEditText(v)), hint);
         }
 
         public static void ParseIntText(string text, Action<int> set)

@@ -52,7 +52,7 @@ namespace HS2SandboxPlugin
                 return;
             }
 
-            List<string> list = ctx.Variables.GetList(listName);
+            List<TimelineListEntry> list = ctx.Variables.GetListEntries(listName);
 
             if (_mode == 2) // clear
             {
@@ -65,19 +65,18 @@ namespace HS2SandboxPlugin
                     ctx.PendingResolveCallback = () => Execute(ctx, onComplete);
                     return;
                 }
-                if (idx >= 0 && idx < list.Count)
-                    list.RemoveAt(idx);
-                else
-                    SandboxServices.Log.LogWarning($"ListRemove: index {idx} out of range (list '{listName}' has {list.Count} elements).");
+                int enabledCount = TimelineListEntry.EnabledCount(list);
+                if (!TimelineListEntry.RemoveEnabledAt(list, idx))
+                    SandboxServices.Log.LogWarning($"ListRemove: index {idx} out of range (list '{listName}' has {enabledCount} elements).");
             }
             else // by value
             {
                 string value = ctx.Variables.Interpolate(_operand ?? "");
-                if (!list.Remove(value))
+                if (!TimelineListEntry.RemoveEnabledValue(list, value))
                     SandboxServices.Log.LogWarning($"ListRemove: value \"{value}\" not found in list '{listName}'.");
             }
 
-            ctx.Variables.SetList(listName, list);
+            ctx.Variables.SetListEntries(listName, list);
             onComplete();
         }
 
@@ -86,7 +85,7 @@ namespace HS2SandboxPlugin
             string listName = (_listName ?? "").Trim();
             if (string.IsNullOrEmpty(listName)) return;
 
-            List<string> list = store.GetList(listName);
+            List<TimelineListEntry> list = store.GetListEntries(listName);
 
             if (_mode == 2)
             {
@@ -94,17 +93,14 @@ namespace HS2SandboxPlugin
             }
             else if (_mode == 0)
             {
-                int idx = store.ResolveIntOperand(_operand ?? "0");
-                if (idx >= 0 && idx < list.Count)
-                    list.RemoveAt(idx);
+                TimelineListEntry.RemoveEnabledAt(list, store.ResolveIntOperand(_operand ?? "0"));
             }
             else
             {
-                string value = store.Interpolate(_operand ?? "");
-                list.Remove(value);
+                TimelineListEntry.RemoveEnabledValue(list, store.Interpolate(_operand ?? ""));
             }
 
-            store.SetList(listName, list);
+            store.SetListEntries(listName, list);
         }
 
         public override string? GetValidationError(TimelineVariableStore? vars)

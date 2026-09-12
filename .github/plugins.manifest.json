@@ -105,6 +105,21 @@
       }
     },
     {
+      "key": "fileeditor",
+      "displayName": "File Editor",
+      "projectName": "HS2Sandbox.FileEditor",
+      "versionFile": "targets/HS2/FileEditor/Plugin.cs",
+      "versionMatchIndex": 0,
+      "releaseArtifactPath": "targets/HS2/FileEditor/bin/Release/HS2Sandbox.FileEditor.dll",
+      "releaseDllFileName": "HS2Sandbox.FileEditor.dll",
+      "versionsJsonKey": "fileeditor",
+      "releaseDetect": true,
+      "readme": {
+        "heading": "### HS2 Sandbox — File Editor (`HS2Sandbox.FileEditor.dll`)",
+        "downloadLabel": "File Editor"
+      }
+    },
+    {
       "key": "posebrowser",
       "displayName": "Pose Browser (HS2)",
       "projectName": "HS2Sandbox.PoseBrowser",

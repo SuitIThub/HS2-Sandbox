@@ -61,8 +61,12 @@ namespace HS2SandboxPlugin
         /// <summary>Variables (string and int) for this timeline run. Fresh instance per run.</summary>
         public TimelineVariableStore Variables { get; } = new TimelineVariableStore();
 
-        /// <summary>Set by the runner; a DisplayCommand calls this to open a live value window for the given variable name.</summary>
-        public Action<string>? OpenDisplay { get; set; }
+        /// <summary>
+        /// Set by the runner; a DisplayCommand in "open" mode calls this to open or update a value window.
+        /// The second argument is the interpolated custom text when the command overrides the value, or
+        /// <c>null</c> to show the variable's live value (including when a previous override should be cleared).
+        /// </summary>
+        public Action<string, string?>? OpenDisplay { get; set; }
 
         /// <summary>Set by the runner; a DisplayCommand in "close" mode calls this to close the value window for the given variable name.</summary>
         public Action<string>? CloseDisplay { get; set; }

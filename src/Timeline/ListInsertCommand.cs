@@ -59,15 +59,15 @@ namespace HS2SandboxPlugin
                 return;
             }
 
-            List<string> list = ctx.Variables.GetList(listName);
+            List<TimelineListEntry> list = ctx.Variables.GetListEntries(listName);
 
             switch (_mode)
             {
                 case 1: // append
-                    list.Add(value);
+                    TimelineListEntry.AppendEnabled(list, value);
                     break;
                 case 2: // prepend
-                    list.Insert(0, value);
+                    TimelineListEntry.PrependEnabled(list, value);
                     break;
                 case 3: // extend (append contents of another list named by value)
                     string srcName = value.Trim();
@@ -76,7 +76,7 @@ namespace HS2SandboxPlugin
                         SandboxServices.Log.LogWarning("ListInsert: extend source list name is empty.");
                         break;
                     }
-                    list.AddRange(ctx.Variables.GetList(srcName));
+                    TimelineListEntry.ExtendEnabled(list, ctx.Variables.GetList(srcName));
                     break;
                 default: // at index
                     if (!ctx.Variables.TryResolveIntOperand(_index ?? "0", out int idx))
@@ -84,12 +84,13 @@ namespace HS2SandboxPlugin
                         ctx.PendingResolveCallback = () => Execute(ctx, onComplete);
                         return;
                     }
-                    idx = Math.Max(0, Math.Min(idx, list.Count));
-                    list.Insert(idx, value);
+                    int enabledCount = TimelineListEntry.EnabledCount(list);
+                    idx = Math.Max(0, Math.Min(idx, enabledCount));
+                    TimelineListEntry.InsertEnabledAt(list, idx, value);
                     break;
             }
 
-            ctx.Variables.SetList(listName, list);
+            ctx.Variables.SetListEntries(listName, list);
             onComplete();
         }
 
@@ -98,30 +99,31 @@ namespace HS2SandboxPlugin
             string listName = (_listName ?? "").Trim();
             if (string.IsNullOrEmpty(listName)) return;
 
-            List<string> list = store.GetList(listName);
+            List<TimelineListEntry> list = store.GetListEntries(listName);
             string value = store.Interpolate(_value ?? "");
 
             switch (_mode)
             {
                 case 1:
-                    list.Add(value);
+                    TimelineListEntry.AppendEnabled(list, value);
                     break;
                 case 2:
-                    list.Insert(0, value);
+                    TimelineListEntry.PrependEnabled(list, value);
                     break;
                 case 3:
                     string srcName = value.Trim();
                     if (!string.IsNullOrEmpty(srcName))
-                        list.AddRange(store.GetList(srcName));
+                        TimelineListEntry.ExtendEnabled(list, store.GetList(srcName));
                     break;
                 default:
+                    int enabledCount = TimelineListEntry.EnabledCount(list);
                     int idx = store.ResolveIntOperand(_index ?? "0");
-                    idx = Math.Max(0, Math.Min(idx, list.Count));
-                    list.Insert(idx, value);
+                    idx = Math.Max(0, Math.Min(idx, enabledCount));
+                    TimelineListEntry.InsertEnabledAt(list, idx, value);
                     break;
             }
 
-            store.SetList(listName, list);
+            store.SetListEntries(listName, list);
         }
 
         public override string? GetValidationError(TimelineVariableStore? vars)

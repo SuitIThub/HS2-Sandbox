@@ -37,6 +37,7 @@ namespace HS2SandboxPlugin
                 "vnge_prev_scene" => new VngePrevSceneCommand(),
                 "vnge_load_scene" => new VngeLoadSceneByIndexCommand(),
                 "clothing_state" => new ClothingStateCommand(),
+                "line_of_sight" => new LineOfSightCommand(),
                 "accessory_state" => new AccessoryStateCommand(),
                 "gdc_wardrobe_state" => new GdcWardrobeStateCommand(),
                 "set_source_path" => new SetSourcePathCommand(),

@@ -74,7 +74,7 @@ namespace HS2SandboxPlugin
             new[] { "set_source_path", "set_destination_path", "set_name_pattern", "set_rule_counter", "set_rule_list", "set_rule_batch" },
             new[] { "simulate_key", "simulate_mouse", "move_mouse", "scroll", "confirm" },
             new[] { "vnge_load_scene", "vnge_scene_next", "vnge_scene_prev", "vnge_next_scene", "vnge_prev_scene" },
-            new[] { "pose_library", "clothing_state", "accessory_state", "gdc_wardrobe_state", "set_camera_by_name", "select_object_by_name", "set_object_visible_by_name", "replace_chara_card", "load_coordinate_card" },
+            new[] { "pose_library", "clothing_state", "line_of_sight", "accessory_state", "gdc_wardrobe_state", "set_camera_by_name", "select_object_by_name", "set_object_visible_by_name", "replace_chara_card", "load_coordinate_card" },
             new[] { "screenshot", "screenshot_alpha", "screenshot_resolution", "screenshot_save_path", "screenshot_alt_path_var" },
             new[] { "set", "get", "calc", "display" },
             new[] { "set_list", "list", "list_insert", "list_remove", "dict_set", "dict_get", "str_replace", "str_split", "range", "list_apply_dict" },
@@ -199,7 +199,7 @@ namespace HS2SandboxPlugin
             bool first = true;
             foreach (var w in inst._displayWindows)
             {
-                inst.ResolveDisplay(w.VariableName, out string label, out string value);
+                inst.ResolveDisplay(w, out string label, out string value);
                 if (!first) sb.Append(',');
                 first = false;
                 sb.Append("{\"name\":\"").Append(TimelineJsonHelper.EscapeJsonString(w.VariableName))
@@ -274,9 +274,19 @@ namespace HS2SandboxPlugin
         private void EnsureFrameValidation()
         {
             _activeCommands ??= _commands;
+            if (_validationFrame == Time.frameCount
+                && ReferenceEquals(_validationList, _activeCommands)
+                && _frameValidationErrors != null
+                && _frameValidationErrors.Length == _activeCommands.Count)
+                return;
+
+            _validationFrame = Time.frameCount;
+            _validationList = _activeCommands;
             if (_frameValidationErrors == null || _frameValidationErrors.Length != _activeCommands.Count)
                 _frameValidationErrors = new string?[_activeCommands.Count];
-            var vs = new TimelineVariableStore();
+
+            var vs = _validationScratch;
+            vs.Clear();
             vs.CopyFrom(_persistentVariables);
             vs.CopyFrom(_designTimeVariables);
             if (_viewStack.Count > 0)
@@ -317,6 +327,23 @@ namespace HS2SandboxPlugin
                 if (row >= 0 && row < _frameValidationErrors.Length && _frameValidationErrors[row] == null)
                     _frameValidationErrors[row] = chainErr;
                 _frameAnyInvalidEnabled = true;
+            }
+
+            if (_ifChainIndents.Length != _activeCommands.Count)
+                _ifChainIndents = new int[_activeCommands.Count];
+            ComputeIfChainIndents(_activeCommands, _ifChainIndents);
+
+            _subTlFirstByDefId.Clear();
+            _subTlCountByDefId.Clear();
+            _subTlCollectScratch.Clear();
+            CollectSubTimelineCommandsRecursive(_commands, _subTlCollectScratch);
+            for (int i = 0; i < _subTlCollectScratch.Count; i++)
+            {
+                var st = _subTlCollectScratch[i];
+                string id = st.Id;
+                if (!_subTlFirstByDefId.ContainsKey(id))
+                    _subTlFirstByDefId[id] = st;
+                _subTlCountByDefId[id] = _subTlCountByDefId.TryGetValue(id, out int n) ? n + 1 : 1;
             }
         }
 
@@ -396,12 +423,12 @@ namespace HS2SandboxPlugin
                 if (type == "list")
                 {
                     sb.Append(",\"editText\":\"").Append(TimelineJsonHelper.EscapeJsonString(
-                        WebListToEditText(store.GetList(name)))).Append('"');
+                        TimelineListEntry.ToEditText(store.GetListEntries(name)))).Append('"');
                 }
                 else if (type == "dict")
                 {
                     sb.Append(",\"editText\":\"").Append(TimelineJsonHelper.EscapeJsonString(
-                        WebSerializeDictText(store.GetDict(name)))).Append('"');
+                        TimelineDictEntry.ToEditText(store.GetDictEntries(name)))).Append('"');
                 }
                 sb.Append('}');
             }
@@ -645,8 +672,8 @@ namespace HS2SandboxPlugin
                 {
                     case "int": store.SetIntExclusive(name, int.TryParse(value, out int iv) ? iv : 0); break;
                     case "bool": store.SetBoolExclusive(name, value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1"); break;
-                    case "list": store.SetList(name, WebParseListLines(value)); break;
-                    case "dict": store.SetDict(name, WebParseDictText(value)); break;
+                    case "list": store.SetListEntries(name, TimelineListEntry.ParseEditText(value)); break;
+                    case "dict": store.SetDictEntries(name, TimelineDictEntry.ParseEditText(value)); break;
                     default: store.SetStringExclusive(name, value); break;
                 }
                 return;
@@ -659,82 +686,10 @@ namespace HS2SandboxPlugin
             {
                 case "int": store.SetInt(n, int.TryParse(v, out int i) ? i : 0); break;
                 case "bool": store.SetBoolExclusive(n, v.Equals("true", StringComparison.OrdinalIgnoreCase)); break;
-                case "list": store.SetList(n, WebParseListLines(v)); break;
-                case "dict": store.SetDict(n, WebParseDictText(v)); break;
+                case "list": store.SetListEntries(n, TimelineListEntry.ParseEditText(v)); break;
+                case "dict": store.SetDictEntries(n, TimelineDictEntry.ParseEditText(v)); break;
                 default: store.SetString(n, v); break;
             }
-        }
-
-        private static string WebListToEditText(IReadOnlyList<string> items)
-        {
-            if (items == null || items.Count == 0) return "";
-            var lines = new List<string>();
-            foreach (string item in items)
-            {
-                if (string.IsNullOrEmpty(item)) continue;
-                if (item.IndexOf("\\n", StringComparison.Ordinal) >= 0)
-                {
-                    foreach (string part in item.Split(new[] { "\\n" }, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        string p = part.Trim();
-                        if (p.Length > 0) lines.Add(p);
-                    }
-                }
-                else lines.Add(item);
-            }
-            return string.Join("\n", lines);
-        }
-
-        private static string[] WebParseListLines(string text)
-        {
-            if (string.IsNullOrEmpty(text)) return Array.Empty<string>();
-            var lines = text.Split(new[] { '\r', '\n' }, StringSplitOptions.None);
-            var trimmed = new List<string>(lines.Length);
-            foreach (string line in lines)
-            {
-                string t = line.Trim();
-                if (t.Length == 0) continue;
-                // Repair list items saved with literal "\n" from the old web JSON parser.
-                if (t.IndexOf("\\n", StringComparison.Ordinal) >= 0)
-                {
-                    foreach (string part in t.Split(new[] { "\\n" }, StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        string p = part.Trim();
-                        if (p.Length > 0) trimmed.Add(p);
-                    }
-                }
-                else trimmed.Add(t);
-            }
-            return trimmed.ToArray();
-        }
-
-        private static Dictionary<string, string> WebParseDictText(string text)
-        {
-            var dict = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrEmpty(text)) return dict;
-            foreach (string line in text.Split(new[] { '\r', '\n' }, StringSplitOptions.None))
-            {
-                string trimmed = line.Trim();
-                if (trimmed.Length == 0) continue;
-                int eq = trimmed.IndexOf('=');
-                if (eq < 0) continue;
-                string k = trimmed.Substring(0, eq).Trim();
-                if (k.Length == 0) continue;
-                dict[k] = trimmed.Substring(eq + 1);
-            }
-            return dict;
-        }
-
-        private static string WebSerializeDictText(Dictionary<string, string> dict)
-        {
-            if (dict == null || dict.Count == 0) return "";
-            var sb = new StringBuilder();
-            foreach (var kv in dict)
-            {
-                if (sb.Length > 0) sb.Append('\n');
-                sb.Append(kv.Key).Append('=').Append(kv.Value);
-            }
-            return sb.ToString();
         }
 
         internal static void WebApplyStudioSettings(string body, TimelineWebConfig config)

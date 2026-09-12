@@ -1,6 +1,6 @@
 using System;
 using System.Collections;
-using System.Linq;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace HS2SandboxPlugin
@@ -16,7 +16,7 @@ namespace HS2SandboxPlugin
         public override string TypeId => "set_rule_list";
 
         private string _tagName = "";
-        private string _valuesStr = ""; // comma-separated in UI
+        private readonly List<TimelineListEntry> _values = new List<TimelineListEntry>();
         private string _stepText = "1";
         private int _step = 1;
         private bool _useListVariable;
@@ -24,25 +24,16 @@ namespace HS2SandboxPlugin
 
         public override string GetDisplayLabel() => "Rule (list)";
 
-        /// <summary>For the list editor window. Returns values (comma-split).</summary>
-        public string[] GetValues()
-        {
-            return (_valuesStr ?? "").Split(',').Select(x => x.Trim()).ToArray();
-        }
+        public IReadOnlyList<TimelineListEntry> GetEntries() => _values;
 
-        /// <summary>For the list editor window. Sets values from array (joined with comma).</summary>
-        public void SetValues(string[] values)
+        public void SetEntries(IReadOnlyList<TimelineListEntry> values)
         {
-            _valuesStr = values != null ? string.Join(", ", values) : "";
+            TimelineListEntry.Replace(_values, values);
         }
 
         private string GetValuesPreview(int maxLength = 40)
         {
-            string[] parts = GetValues();
-            if (parts.Length == 0) return "(empty)";
-            string joined = string.Join("; ", parts);
-            if (joined.Length <= maxLength) return joined;
-            return joined.Substring(0, maxLength - 3) + "...";
+            return TimelineListEntry.Preview(_values, maxLength);
         }
 
         public override void DrawInlineConfig(InlineDrawContext ctx)
@@ -60,7 +51,7 @@ namespace HS2SandboxPlugin
             {
                 if (GUILayout.Button("Edit list...", GUILayout.Width(70), GUILayout.Height(18)))
                 {
-                    ctx.OpenListEditor?.Invoke(GetValues, SetValues);
+                    ctx.OpenListEditor?.Invoke(() => _values, SetEntries);
                 }
                 GUILayout.Label(GetValuesPreview(40), GUILayout.MinWidth(60), GUILayout.ExpandWidth(true), GUILayout.Height(18));
             }
@@ -96,8 +87,10 @@ namespace HS2SandboxPlugin
             }
             else
             {
-                string valuesResolved = ctx.Variables.Interpolate(_valuesStr ?? "");
-                values = valuesResolved.Split(',').Select(x => x.Trim()).Where(x => x.Length > 0).ToArray();
+                var enabled = TimelineListEntry.EnabledValues(_values);
+                values = new string[enabled.Count];
+                for (int i = 0; i < enabled.Count; i++)
+                    values[i] = ctx.Variables.Interpolate(enabled[i] ?? "");
             }
             if (!ctx.Variables.TryResolveIntOperand(_stepText ?? "1", out int stepValRaw))
             {
@@ -128,17 +121,16 @@ namespace HS2SandboxPlugin
 
         public override string SerializePayload()
         {
-            var parts = (_valuesStr ?? "").Split(',').Select(x => x.Trim()).ToArray();
-            string valuesPayload = string.Join(ValuesSeparator.ToString(), parts);
+            var parts = TimelineListEntry.JoinPayload(_values, ValuesSeparator);
             string useListVar = _useListVariable ? "1" : "0";
-            return (_tagName ?? "") + PayloadSeparator + valuesPayload + PayloadSeparator + (_stepText ?? "1")
+            return (_tagName ?? "") + PayloadSeparator + parts + PayloadSeparator + (_stepText ?? "1")
                 + PayloadSeparator + useListVar + PayloadSeparator + (_listVariableName ?? "");
         }
 
         public override void DeserializePayload(string payload)
         {
             _tagName = "";
-            _valuesStr = "";
+            _values.Clear();
             _step = 1;
             _stepText = "1";
             _useListVariable = false;
@@ -146,7 +138,7 @@ namespace HS2SandboxPlugin
             if (string.IsNullOrEmpty(payload)) return;
             string[] p = payload.Split(PayloadSeparator);
             if (p.Length >= 1) _tagName = p[0] ?? "";
-            if (p.Length >= 2) _valuesStr = string.Join(", ", (p[1] ?? "").Split(ValuesSeparator));
+            if (p.Length >= 2) TimelineListEntry.Replace(_values, TimelineListEntry.SplitPayload(p[1], ValuesSeparator));
             if (p.Length >= 3) { _stepText = p[2] ?? "1"; if (int.TryParse(_stepText, out int st) && st >= 0) _step = st; }
             if (p.Length >= 4) _useListVariable = (p[3] ?? "") == "1";
             if (p.Length >= 5) _listVariableName = p[4] ?? "";
@@ -162,8 +154,15 @@ namespace HS2SandboxPlugin
                 if (string.IsNullOrEmpty(listVar)) return "List variable name is empty";
                 if (!vars.HasList(listVar)) return $"List variable \"{listVar}\" not found";
             }
-            else if (!vars.IsValidInterpolation(_valuesStr ?? ""))
-                return "Unknown variable in values";
+            else
+            {
+                for (int i = 0; i < _values.Count; i++)
+                {
+                    if (!_values[i].Enabled) continue;
+                    if (!vars.IsValidInterpolation(_values[i].Value ?? ""))
+                        return "Unknown variable in values";
+                }
+            }
             if (!string.IsNullOrWhiteSpace(_stepText) && !vars.IsValidIntOperand(_stepText))
                 return "Invalid step value";
             return null;

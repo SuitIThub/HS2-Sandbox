@@ -24,6 +24,7 @@ namespace HS2SandboxPlugin
     private readonly int _port;
     private readonly bool _plainHttpOnly;
     private readonly SemaphoreSlim _requestSlots;
+    private readonly string _logLabel;
     private TcpListener? _listener;
     private Thread? _thread;
     private volatile bool _running;
@@ -35,7 +36,8 @@ namespace HS2SandboxPlugin
       string bind,
       int port,
       bool plainHttpOnly,
-      SemaphoreSlim requestSlots)
+      SemaphoreSlim requestSlots,
+      string logLabel = "tunnel")
     {
       _server = server;
       _certificate = certificate;
@@ -43,17 +45,31 @@ namespace HS2SandboxPlugin
       _port = port;
       _plainHttpOnly = plainHttpOnly;
       _requestSlots = requestSlots;
+      _logLabel = string.IsNullOrEmpty(logLabel) ? "tunnel" : logLabel;
     }
 
     public void Start()
     {
       IPAddress ip = ResolveBindAddress(_bind);
-      _listener = new TcpListener(ip, _port);
-      _listener.Start();
+      try
+      {
+        _listener = CreateReusableListener(ip, _port);
+      }
+      catch (SocketException) when (ip.Equals(IPAddress.Any))
+      {
+        SandboxServices.Log.LogWarning(
+          $"Timeline Web UI {_logLabel}: could not bind 0.0.0.0:{_port}, falling back to 127.0.0.1.");
+        ip = IPAddress.Loopback;
+        _listener = CreateReusableListener(ip, _port);
+      }
       _running = true;
-      _thread = new Thread(AcceptLoop) { IsBackground = true, Name = "TimelineWebTunnel" };
+      _thread = new Thread(AcceptLoop) { IsBackground = true, Name = "TimelineWeb-" + _logLabel };
       _thread.Start();
-      if (_plainHttpOnly)
+      if (_logLabel == "HTTP")
+      {
+        SandboxServices.Log.LogInfo($"Timeline Web UI HTTP listening on http://{ip}:{_port}/");
+      }
+      else if (_plainHttpOnly)
       {
         SandboxServices.Log.LogInfo(
           $"Timeline Web UI tunnel listening on http://{ip}:{_port}/ (plain HTTP for playit.gg).");
@@ -63,6 +79,28 @@ namespace HS2SandboxPlugin
         SandboxServices.Log.LogInfo(
           $"Timeline Web UI tunnel listening on {ip}:{_port} (HTTPS + HTTP auto-detect; Unity TLS may be unreliable).");
       }
+    }
+
+    /// <summary>
+    /// Bind in user-mode Winsock (not HTTP.sys). ReuseAddress + non-exclusive so the port
+    /// is reclaimable after StudioNeoV2 crashes instead of remaining a kernel ghost listen.
+    /// </summary>
+    internal static TcpListener CreateReusableListener(IPAddress ip, int port)
+    {
+      var listener = new TcpListener(ip, port);
+      try { listener.ExclusiveAddressUse = false; } catch { }
+      try
+      {
+        listener.Server.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+      }
+      catch { }
+      try
+      {
+        listener.Server.LingerState = new LingerOption(true, 0);
+      }
+      catch { }
+      listener.Start();
+      return listener;
     }
 
     public void Stop()
@@ -106,7 +144,7 @@ namespace HS2SandboxPlugin
         catch (ObjectDisposedException) { break; }
         catch (Exception ex)
         {
-          if (_running) SandboxServices.Log.LogWarning($"Timeline Web tunnel: {FormatException(ex)}");
+          if (_running) SandboxServices.Log.LogWarning($"Timeline Web {_logLabel}: {FormatException(ex)}");
         }
       }
     }
@@ -131,7 +169,7 @@ namespace HS2SandboxPlugin
               if (Interlocked.Increment(ref _tlsPassthroughWarnings) <= 3)
               {
                 SandboxServices.Log.LogWarning(
-                    "Timeline Web tunnel: received TLS bytes on plain-HTTP port. " +
+                    "Timeline Web " + _logLabel + ": received TLS bytes on plain-HTTP port. " +
                     "playit must forward decrypted HTTP to this port (not TLS passthrough). " +
                     "In playit, set the tunnel local target to HTTP on port " + _port + ".");
               }
@@ -147,7 +185,7 @@ namespace HS2SandboxPlugin
           {
             if (_certificate == null)
             {
-              SandboxServices.Log.LogWarning("Timeline Web tunnel: TLS connection but no certificate loaded.");
+              SandboxServices.Log.LogWarning("Timeline Web " + _logLabel + ": TLS connection but no certificate loaded.");
               return;
             }
             HandleTlsClient(prefixed);
@@ -161,7 +199,7 @@ namespace HS2SandboxPlugin
         catch (SocketException) { }
         catch (Exception ex)
         {
-          SandboxServices.Log.LogWarning($"Timeline Web tunnel client: {FormatException(ex)}");
+          SandboxServices.Log.LogWarning($"Timeline Web {_logLabel} client: {FormatException(ex)}");
         }
       }
     }

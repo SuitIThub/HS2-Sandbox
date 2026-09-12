@@ -51,6 +51,19 @@ namespace HS2SandboxPlugin
 
         public override string GetDisplayLabel() => "";
 
+        private static GUIStyle? _titleStyle;
+
+        private static GUIStyle GetTitleStyle()
+        {
+            if (_titleStyle != null) return _titleStyle;
+            _titleStyle = new GUIStyle(GuiSkinHelper.SafeLabelStyle())
+            {
+                alignment = TextAnchor.MiddleCenter,
+                fontStyle = FontStyle.Bold
+            };
+            return _titleStyle;
+        }
+
         public override void DrawInlineConfig(InlineDrawContext ctx)
         {
             GUILayout.BeginHorizontal(GUILayout.ExpandWidth(true));
@@ -70,12 +83,7 @@ namespace HS2SandboxPlugin
             }
             else
             {
-                var style = new GUIStyle(GuiSkinHelper.SafeLabelStyle())
-                {
-                    alignment = TextAnchor.MiddleCenter,
-                    fontStyle = FontStyle.Bold
-                };
-                GUILayout.Label(_title ?? "", style, GUILayout.ExpandWidth(true));
+                GUILayout.Label(_title ?? "", GetTitleStyle(), GUILayout.ExpandWidth(true));
                 if (GUILayout.Button("\u270e", GUILayout.Width(22)))
                     _showRenameField = true;
             }
@@ -227,7 +235,7 @@ namespace HS2SandboxPlugin
                 ParamInputs.IntText = "0";
                 ParamInputs.BoolValue = false;
                 ParamInputs.ListItems.Clear();
-                ParamInputs.Dict.Clear();
+                ParamInputs.DictEntries.Clear();
                 TimelineJsonHelper.TryMergeSubTimelineParam(payload, ParamInputs);
                 return;
             }
@@ -243,7 +251,7 @@ namespace HS2SandboxPlugin
             ParamInputs.IntText = "0";
             ParamInputs.BoolValue = false;
             ParamInputs.ListItems.Clear();
-            ParamInputs.Dict.Clear();
+            ParamInputs.DictEntries.Clear();
             TimelineJsonHelper.TryMergeSubTimelineParam(payload, ParamInputs);
 
             if (!TimelineJsonHelper.TryParseTimelineJson(payload, out List<SavedTimelineEntry>? entries) || entries == null)

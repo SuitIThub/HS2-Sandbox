@@ -26,28 +26,18 @@ namespace HS2SandboxPlugin
         /// <summary>True = read names from a list variable; false = use the inline list.</summary>
         private bool _fromVariable;
         private string _listVariableName = "";
-        private readonly List<string> _inlineNames = new List<string>();
+        private readonly List<TimelineListEntry> _inlineNames = new List<TimelineListEntry>();
 
-        private string[] GetInlineValues() => _inlineNames.ToArray();
+        private IReadOnlyList<TimelineListEntry> GetInlineEntries() => _inlineNames;
 
-        private void SetInlineValues(string[] values)
+        private void SetInlineEntries(IReadOnlyList<TimelineListEntry> values)
         {
-            _inlineNames.Clear();
-            if (values == null) return;
-            foreach (string v in values)
-            {
-                string t = (v ?? "").Trim();
-                if (t.Length > 0)
-                    _inlineNames.Add(t);
-            }
+            TimelineListEntry.Replace(_inlineNames, values);
         }
 
         private string GetValuesPreview(int maxLength = 40)
         {
-            if (_inlineNames.Count == 0) return "(empty)";
-            string joined = string.Join("; ", _inlineNames.ToArray());
-            if (joined.Length <= maxLength) return joined;
-            return joined.Substring(0, maxLength - 3) + "...";
+            return TimelineListEntry.Preview(_inlineNames, maxLength);
         }
 
         public override void DrawInlineConfig(InlineDrawContext ctx)
@@ -72,7 +62,7 @@ namespace HS2SandboxPlugin
                 else
                 {
                     if (GUILayout.Button("Edit list...", GUILayout.Width(70), GUILayout.Height(18)))
-                        ctx.OpenListEditor?.Invoke(GetInlineValues, SetInlineValues);
+                        ctx.OpenListEditor?.Invoke(() => _inlineNames, SetInlineEntries);
                     GUILayout.Label(GetValuesPreview(40), GUILayout.MinWidth(60), GUILayout.ExpandWidth(true), GUILayout.Height(18));
                 }
             }
@@ -113,8 +103,11 @@ namespace HS2SandboxPlugin
             else
             {
                 names = new List<string>();
-                foreach (string n in _inlineNames)
-                    names.Add(ctx.Variables.Interpolate(n ?? ""));
+                foreach (var e in _inlineNames)
+                {
+                    if (!e.Enabled) continue;
+                    names.Add(ctx.Variables.Interpolate(e.Value ?? ""));
+                }
             }
 
             List<OCIChar> chars = TimelineCharacterLookup.FindByNames(names, out List<string> notFound);
@@ -149,7 +142,7 @@ namespace HS2SandboxPlugin
         public override string SerializePayload()
         {
             string Esc(string s) => (s ?? "").Replace(PayloadSeparator.ToString(), "").Replace(ValuesSeparator.ToString(), "");
-            string inline = string.Join(ValuesSeparator.ToString(), _inlineNames.ToArray());
+            string inline = TimelineListEntry.JoinPayload(_inlineNames, ValuesSeparator);
             return Esc(_groupPath) + PayloadSeparator +
                    (_useCharacters ? "1" : "0") + PayloadSeparator +
                    (_fromVariable ? "1" : "0") + PayloadSeparator +
@@ -172,14 +165,7 @@ namespace HS2SandboxPlugin
             if (p.Length >= 3) _fromVariable = p[2] == "1";
             if (p.Length >= 4) _listVariableName = p[3] ?? "";
             if (p.Length >= 5)
-            {
-                foreach (string v in (p[4] ?? "").Split(ValuesSeparator))
-                {
-                    string t = (v ?? "").Trim();
-                    if (t.Length > 0)
-                        _inlineNames.Add(t);
-                }
-            }
+                TimelineListEntry.Replace(_inlineNames, TimelineListEntry.SplitPayload(p[4], ValuesSeparator));
         }
     }
 }
